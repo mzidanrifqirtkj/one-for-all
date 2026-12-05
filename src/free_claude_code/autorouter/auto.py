@@ -24,6 +24,15 @@ def is_auto_model(model: object) -> bool:
     return isinstance(model, str) and model.strip() == AUTO_MODEL
 
 
+def auto_keys(raw: Mapping[str, Any]) -> tuple[str, str]:
+    messages = raw.get("messages")
+    turn_messages: list[object] = messages if isinstance(messages, list) else []
+    return (
+        session_key(raw.get("metadata"), raw.get("system")),
+        turn_key(turn_messages),
+    )
+
+
 def select_auto_model(
     raw: Mapping[str, Any],
     models: TierModels,

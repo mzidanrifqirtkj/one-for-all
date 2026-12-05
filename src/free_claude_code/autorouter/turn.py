@@ -98,5 +98,20 @@ class TierLock:
                 self._locks.popitem(last=False)
             return chosen
 
+    def escalate(self, session: str, turn: str) -> None:
+        """Raise the locked tier one step after a provider failure. HEAVY is the ceiling."""
+        key = (session, turn)
+        with self._mutex:
+            current = self._locks.get(key, Tier.LIGHT)
+            self._locks[key] = _NEXT_TIER[current]
+            self._locks.move_to_end(key)
+            while len(self._locks) > _MAX_LOCKS:
+                self._locks.popitem(last=False)
+
 
 _RANK = {Tier.LIGHT: 0, Tier.STANDARD: 1, Tier.HEAVY: 2}
+_NEXT_TIER = {
+    Tier.LIGHT: Tier.STANDARD,
+    Tier.STANDARD: Tier.HEAVY,
+    Tier.HEAVY: Tier.HEAVY,
+}
