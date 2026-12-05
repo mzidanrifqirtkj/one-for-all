@@ -67,8 +67,8 @@ Rule: turn starts at the latest `user` message whose content has human text (str
 ## Tier lock state
 
 Tier lock needs per-turn state keyed by a stable session key. Options:
-- Derive key from `metadata.user_id` (Claude Code sends this) plus a hash of the first user message of the turn.
-- Pure derivation, no server state: turn key = hash of the first human text of the current turn. Locking by recomputing from history is stateless and survives restarts, but tier must be recomputed each request. Needs a cache keyed by turn key to keep "decided once".
+- Session key from `metadata.user_id` only. No system-prompt hash fallback (see Open questions 2).
+- Turn key: derived from the turn's first human text, with the tier stored in an in-memory cache keyed by `(session_id, turn_key)`.
 
 Default: in-memory bounded LRU keyed by `(session_id, turn_key)`, where `session_id` is parsed from `metadata.user_id` (see Open questions 2). Lost on restart: acceptable, tier re-decided on next request of the turn (noted as ceiling).
 

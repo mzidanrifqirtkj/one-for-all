@@ -14,6 +14,7 @@ from .turn import (
     current_turn_text,
     is_title_request,
     session_key,
+    trailing_tool_error_streak,
     turn_key,
 )
 
@@ -34,6 +35,7 @@ def select_auto_model(
     raw: Mapping[str, Any],
     models: TierModels,
     lock: TierLock = TIER_LOCK,
+    error_streak_limit: int | None = None,
 ) -> str:
     """Pick the model ref for this request. Logs decisions, never text."""
     messages = raw.get("messages")
@@ -57,6 +59,13 @@ def select_auto_model(
     locked_tier = (
         decision.tier if session is None else lock.decide(session, turn, decision.tier)
     )
+    if (
+        session is not None
+        and error_streak_limit is not None
+        and trailing_tool_error_streak(messages) >= error_streak_limit
+    ):
+        lock.escalate(session, turn, "tool_error_streak")
+        locked_tier = lock.decide(session, turn, locked_tier)
     pick = models.pick(locked_tier)
     chosen_tier, ref = _required(pick)
     logger.info(

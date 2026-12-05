@@ -86,6 +86,19 @@ Escalation is a separate step: `TierLock.escalate(session, turn)` after a 429 or
 - **Prompt cache.** Switching models mid-session can break cache reuse. The tier lock limits switching to one turn.
 - **Privacy.** Logs record tier names and model refs only, never prompt or response text. Free or unknown-policy models need a guard (separate child issue).
 
+## Escalation on failure
+
+- **Implemented:** N consecutive trailing `is_error` tool results (`AUTO_ESCALATE_ERROR_STREAK`, default 3). Escalates one tier, capped at STANDARD. Reason logged as `tool_error_streak`.
+- **Provider failure (429/5xx):** escalates for the next request in the same turn. Reason logged as `provider_failure`.
+- **Context-window overflow:** a 400 whose message starts with "prompt is too long" escalates the next request in the same turn. Reason logged as `context_window_exceeded`.
+- **Not covered (documented gaps):**
+  - Malformed tool-call JSON and empty responses do not escalate. The non-stream path turns malformed tool JSON into a 502, which is not checked yet.
+  - Mid-stream provider errors do not escalate. Streaming needs more work.
+  - Non-stream truncation is served as 200 because the `complete` flag from `aggregate_anthropic_sse_to_message` is discarded in `api/handlers/messages.py`. Fixing this changes behavior for all requests, so it is deferred.
+  - "All tier models exhausted" is not wired to the router. Exhaustion usually shows up as 429/5xx, which is already covered.
+- **Never moves down** within a turn. The next turn starts fresh.
+- **Deferred:** "stay elevated for K turns" option.
+
 ## Open questions (default assumed)
 
 1. Should `auto` appear in `/v1/models` by default? Decided: no, only when `AUTO_ROUTING_ENABLED=true`.
