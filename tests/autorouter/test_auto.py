@@ -86,16 +86,16 @@ def test_tier_lock_only_escalates_within_a_turn() -> None:
 def test_escalate_raises_one_tier_and_stops_at_standard() -> None:
     lock = TierLock()
     assert lock.decide("s", "t", Tier.LIGHT) is Tier.LIGHT
-    lock.escalate("s", "t")
+    lock.escalate("s", "t", "test")
     assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
-    lock.escalate("s", "t")
-    lock.escalate("s", "t")
+    lock.escalate("s", "t", "test")
+    lock.escalate("s", "t", "test")
     assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
 
 
 def test_escalate_is_scoped_to_its_turn() -> None:
     lock = TierLock()
-    lock.escalate("s", "t1")
+    lock.escalate("s", "t1", "test")
     assert lock.decide("s", "t2", Tier.LIGHT) is Tier.LIGHT
 
 
@@ -147,3 +147,73 @@ def test_parse_tier_models_rejects_bare_model_name() -> None:
 
 def test_parse_tier_models_splits_and_trims() -> None:
     assert parse_tier_models(" a/x , b/y ") == ("a/x", "b/y")
+
+
+def _error_turn(streak: int) -> dict[str, object]:
+    messages: list[object] = [{"role": "user", "content": "tolong cek file ini"}]
+    for i in range(streak):
+        messages.append({"role": "assistant", "content": "cek"})
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": str(i), "is_error": True}
+                ],
+            }
+        )
+    return {"messages": messages, "tools": [{"name": "Bash"}]}
+
+
+def test_error_streak_counts_only_trailing_errors() -> None:
+    from free_claude_code.autorouter.turn import trailing_tool_error_streak
+
+    messages = _error_turn(2)["messages"]
+    assert isinstance(messages, list)
+    assert trailing_tool_error_streak(messages) == 2
+    messages.append({"role": "assistant", "content": "ok"})
+    messages.append(
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x"}]}
+    )
+    assert trailing_tool_error_streak(messages) == 0
+
+
+def test_error_streak_escalates_light_to_standard() -> None:
+    lock = TierLock()
+    raw = _error_turn(3)
+    assert select_auto_model(raw, MODELS, lock, error_streak_limit=3) == (
+        "openrouter/standard"
+    )
+    # Escalated tier stays for the rest of the turn; below limit is not a trigger.
+    assert select_auto_model(_error_turn(1), MODELS, lock) == "openrouter/standard"
+
+
+def test_error_streak_below_limit_does_not_escalate() -> None:
+    raw = _error_turn(2)
+    baseline = select_auto_model(raw, MODELS, TierLock())
+    assert select_auto_model(raw, MODELS, TierLock(), error_streak_limit=3) == baseline
+
+
+def test_error_streak_never_moves_heavy_down() -> None:
+    lock = TierLock()
+    heavy = {
+        "messages": [{"role": "user", "content": "refactor seluruh architecture"}],
+        "tools": [{"name": "Bash"}],
+    }
+    assert select_auto_model(heavy, MODELS, lock) == "openrouter/heavy"
+    later = {
+        "messages": [
+            {"role": "user", "content": "refactor seluruh architecture"},
+            {"role": "assistant", "content": "ok"},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "1", "is_error": True}
+                ],
+            },
+        ],
+        "tools": [{"name": "Bash"}],
+    }
+    assert (
+        select_auto_model(later, MODELS, lock, error_streak_limit=1)
+        == "openrouter/heavy"
+    )

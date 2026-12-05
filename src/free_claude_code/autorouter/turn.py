@@ -49,6 +49,26 @@ def current_turn_text(messages: Sequence[object]) -> str | None:
     return None
 
 
+def trailing_tool_error_streak(messages: Sequence[object]) -> int:
+    """Count consecutive is_error tool_results at the end of the current turn."""
+    streak = 0
+    for message in reversed(messages):
+        if not isinstance(message, Mapping) or message.get("role") != "user":
+            continue
+        if human_text(message) is not None:
+            break
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in reversed(content):
+            if not isinstance(block, Mapping) or block.get("type") != "tool_result":
+                continue
+            if block.get("is_error") is not True:
+                return streak
+            streak += 1
+    return streak
+
+
 def is_title_request(messages: Sequence[object], *, has_tools: bool) -> bool:
     """Claude Code title generation: no tools and no earlier assistant reply."""
     if has_tools:
@@ -114,15 +134,20 @@ class TierLock:
             self._store(key, chosen, now)
             return chosen
 
-    def escalate(self, session: str, turn: str) -> None:
-        """Raise the locked tier one step after a provider failure, capped at STANDARD."""
+    def escalate(self, session: str, turn: str, reason: str) -> None:
+        """Raise the locked tier one step, capped at STANDARD. Never lowers it."""
         key = (session, turn)
         now = monotonic()
         with self._mutex:
             current = self._current(key, now) or Tier.LIGHT
             chosen = _NEXT_TIER[current]
             if chosen is not current:
-                logger.info("AUTO escalated tier {} -> {}", current.name, chosen.name)
+                logger.info(
+                    "AUTO escalated tier {} -> {} reason={}",
+                    current.name,
+                    chosen.name,
+                    reason,
+                )
             self._store(key, chosen, now)
 
 

@@ -392,6 +392,8 @@ AUTO_HEAVY_MODELS=openrouter/<strong-model>
 
 Each variable is a comma-separated, ordered list of `provider/model` refs (first is primary, rest are fallbacks). Empty tiers fall back to the nearest configured tier. Prompt text is never logged.
 
+If a turn's latest tool results fail `AUTO_ESCALATE_ERROR_STREAK` times in a row (default `3`), the turn moves up one tier (capped at `STANDARD`). Each escalation is logged with its reason.
+
 <a id="integrations"></a>
 <a id="connect-your-client"></a>
 

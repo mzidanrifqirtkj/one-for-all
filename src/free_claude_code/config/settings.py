@@ -450,6 +450,9 @@ class Settings(BaseModel):
     auto_heavy_models: OptionalNonEmptyString = Field(
         default=None, validation_alias="AUTO_HEAVY_MODELS"
     )
+    auto_escalate_error_streak: int = Field(
+        default=3, ge=1, validation_alias="AUTO_ESCALATE_ERROR_STREAK"
+    )
 
     # ==================== Per-Provider Proxy ====================
     openai_proxy: OptionalNonEmptyString = Field(

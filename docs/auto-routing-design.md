@@ -86,6 +86,14 @@ Escalation is a separate step: `TierLock.escalate(session, turn)` after a 429 or
 - **Prompt cache.** Switching models mid-session can break cache reuse. The tier lock limits switching to one turn.
 - **Privacy.** Logs record tier names and model refs only, never prompt or response text. Free or unknown-policy models need a guard (separate child issue).
 
+## Escalation on failure
+
+- **Implemented:** N consecutive trailing `is_error` tool results (`AUTO_ESCALATE_ERROR_STREAK`, default 3). Escalates one tier, capped at STANDARD. Reason logged as `tool_error_streak`.
+- **Provider failure (429/5xx):** escalates for the next request in the same turn. Reason logged as `provider_failure`.
+- **Not yet implemented:** malformed or truncated tool JSON, empty response, all tier models exhausted, context-window overflow. The non-stream path has a hook (`ExecutionFailure` in `api/handlers/messages.py`). Streaming needs more work.
+- **Never moves down** within a turn. The next turn starts fresh.
+- **Deferred:** "stay elevated for K turns" option.
+
 ## Open questions (default assumed)
 
 1. Should `auto` appear in `/v1/models` by default? Decided: no, only when `AUTO_ROUTING_ENABLED=true`.

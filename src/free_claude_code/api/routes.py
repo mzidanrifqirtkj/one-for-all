@@ -208,7 +208,11 @@ async def _create_messages_response(
             auto_session, auto_turn = auto_keys(raw)
             raw = {
                 **raw,
-                "model": select_auto_model(raw, _auto_tier_models(lease.settings)),
+                "model": select_auto_model(
+                    raw,
+                    _auto_tier_models(lease.settings),
+                    error_streak_limit=lease.settings.auto_escalate_error_streak,
+                ),
             }
             request_data = raw
         router = ModelRouter(lease.settings)
@@ -258,7 +262,7 @@ async def _create_messages_response(
             assert isinstance(request_data, MessagesRequest)
             response = await handler.create(request_data, request_id=request_id)
         if auto_session is not None and _is_provider_failure(response):
-            TIER_LOCK.escalate(auto_session, auto_turn)
+            TIER_LOCK.escalate(auto_session, auto_turn, "provider_failure")
     except ApplicationError as exc:
         if lease is not None:
             await lease.release()
