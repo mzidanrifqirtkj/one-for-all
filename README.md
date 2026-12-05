@@ -380,6 +380,18 @@ Open **Admin UI → Model Config → Model Routing** and choose an effort beside
 
 </details>
 
+## Auto Routing (Experimental)
+
+Set the model name to `auto` in your client (for example `ANTHROPIC_MODEL=auto`). FCC then picks a tier per user turn: `LIGHT` for trivial prompts, `STANDARD` by default, and `HEAVY` for hard tasks. The tier is locked for the whole turn and can only escalate within it.
+
+```dotenv
+AUTO_LIGHT_MODELS=openrouter/<free-small-model>
+AUTO_STANDARD_MODELS=openrouter/<mid-model>,nvidia_nim/<model>
+AUTO_HEAVY_MODELS=openrouter/<strong-model>
+```
+
+Each variable is a comma-separated, ordered list of `provider/model` refs (first is primary, rest are fallbacks). Empty tiers fall back to the nearest configured tier. Prompt text is never logged.
+
 <a id="integrations"></a>
 <a id="connect-your-client"></a>
 

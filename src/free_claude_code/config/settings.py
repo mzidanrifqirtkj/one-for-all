@@ -437,6 +437,17 @@ class Settings(BaseModel):
         validation_alias="MODEL_FALLBACKS",
     )
 
+    # Tier pools for the `auto` virtual model (comma-separated provider/model refs).
+    auto_light_models: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_LIGHT_MODELS"
+    )
+    auto_standard_models: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_STANDARD_MODELS"
+    )
+    auto_heavy_models: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_HEAVY_MODELS"
+    )
+
     # ==================== Per-Provider Proxy ====================
     openai_proxy: OptionalNonEmptyString = Field(
         default=None, validation_alias="OPENAI_PROXY"
