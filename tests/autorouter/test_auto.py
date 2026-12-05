@@ -72,14 +72,14 @@ def test_tier_lock_only_escalates_within_a_turn() -> None:
     assert lock.decide("s", "t", Tier.HEAVY) is Tier.HEAVY
 
 
-def test_escalate_raises_one_tier_and_stops_at_heavy() -> None:
+def test_escalate_raises_one_tier_and_stops_at_standard() -> None:
     lock = TierLock()
     assert lock.decide("s", "t", Tier.LIGHT) is Tier.LIGHT
     lock.escalate("s", "t")
     assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
     lock.escalate("s", "t")
     lock.escalate("s", "t")
-    assert lock.decide("s", "t", Tier.LIGHT) is Tier.HEAVY
+    assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
 
 
 def test_escalate_is_scoped_to_its_turn() -> None:

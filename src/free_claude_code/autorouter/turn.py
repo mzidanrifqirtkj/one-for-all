@@ -6,6 +6,8 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from threading import Lock
 
+from loguru import logger
+
 from .classify import Tier
 
 _REMINDER_PREFIX = "<system-reminder>"
@@ -98,19 +100,24 @@ class TierLock:
             return chosen
 
     def escalate(self, session: str, turn: str) -> None:
-        """Raise the locked tier one step after a provider failure. HEAVY is the ceiling."""
+        """Raise the locked tier one step after a provider failure, capped at STANDARD."""
         key = (session, turn)
         with self._mutex:
             current = self._locks.get(key, Tier.LIGHT)
             self._locks[key] = _NEXT_TIER[current]
+            if self._locks[key] is not current:
+                logger.info(
+                    "AUTO escalated tier {} -> {}", current.name, self._locks[key].name
+                )
             self._locks.move_to_end(key)
             while len(self._locks) > _MAX_LOCKS:
                 self._locks.popitem(last=False)
 
 
 _RANK = {Tier.LIGHT: 0, Tier.STANDARD: 1, Tier.HEAVY: 2}
+# Escalation is capped at STANDARD: HEAVY is only chosen by the classifier.
 _NEXT_TIER = {
     Tier.LIGHT: Tier.STANDARD,
-    Tier.STANDARD: Tier.HEAVY,
+    Tier.STANDARD: Tier.STANDARD,
     Tier.HEAVY: Tier.HEAVY,
 }
