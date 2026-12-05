@@ -1,0 +1,94 @@
+# Golden dataset for the heuristic tier classifier.
+# Labels were written by hand before the keyword rules were tuned.
+# lang: id (Indonesian), en (English), mix (Indonesian + English technical terms).
+# Hard cases are kept on purpose; do not relabel them just to make the score pass.
+- {id: L01, lang: id, tier: light, text: "rename variabel usrName jadi userName di file ini"}
+- {id: L02, lang: id, tier: light, text: "tolong perbaiki typo di README baris 12"}
+- {id: L03, lang: id, tier: light, text: "rapikan indentasi fungsi ini"}
+- {id: L04, lang: id, tier: light, text: "buatkan commit message untuk perubahan ini"}
+- {id: L05, lang: en, tier: light, text: "summarize this changelog in 3 bullets"}
+- {id: L06, lang: en, tier: light, text: "translate 'good morning' to Japanese"}
+- {id: L07, lang: id, tier: light, text: "apa itu dependency injection?"}
+- {id: L08, lang: en, tier: light, text: "what is the difference between let and const?"}
+- {id: L09, lang: id, tier: light, text: "cari di mana fungsi load_config didefinisikan"}
+- {id: L10, lang: en, tier: light, text: "grep all TODO comments in the src folder"}
+- {id: L11, lang: id, tier: light, text: "halo"}
+- {id: L12, lang: id, tier: light, text: "terima kasih, sudah jelas"}
+- {id: L13, lang: en, tier: light, text: "thanks, that helped"}
+- {id: L14, lang: id, tier: light, text: "ubah teks tombol Kirim jadi Simpan"}
+- {id: L15, lang: id, tier: light, text: "hapus import yang tidak terpakai di file ini"}
+- {id: L16, lang: id, tier: light, text: "terjemahkan pesan error ini ke Indonesia: file not found"}
+- {id: L17, lang: id, tier: light, text: "ringkas paragraf ini jadi satu kalimat"}
+- {id: L18, lang: mix, tier: light, text: "commit message yang singkat untuk fix typo login"}
+- {id: L19, lang: en, tier: light, text: "what does git stash pop do?"}
+- {id: L20, lang: id, tier: light, text: "ganti nama file utils.py jadi helpers.py"}
+- {id: L21, lang: en, tier: light, text: "sort these names alphabetically"}
+- {id: L22, lang: id, tier: light, text: "tampilkan isi file config.yaml"}
+- {id: L23, lang: id, tier: light, text: "cari siapa yang memanggil fungsi parse_date"}
+- {id: L24, lang: en, tier: light, text: "explain what this line does: return a if a > b else b"}
+- {id: L25, lang: id, tier: light, text: "bahasa inggrisnya selamat pagi tim apa?"}
+- {id: L26, lang: id, tier: light, text: "apa bedanya list dan tuple di python?"}
+- {id: L27, lang: en, tier: light, text: "rename the button label from Send to Submit"}
+- {id: L28, lang: mix, tier: light, text: "tolong grep semua pemanggilan logger.info di src"}
+- {id: L29, lang: id, tier: light, text: "jelaskan baris ini: x = x or []"}
+- {id: L30, lang: en, tier: light, text: "summarize the meeting notes in one paragraph"}
+- {id: S01, lang: id, tier: standard, text: "tambahkan tombol simpan di halaman profil"}
+- {id: S02, lang: id, tier: standard, text: "tolong tambahkan validasi email di form register"}
+- {id: S03, lang: id, tier: standard, text: "bikin endpoint GET /users/{id} yang return 404 kalau tidak ada"}
+- {id: S04, lang: en, tier: standard, text: "add a unit test for parse_date with an empty string"}
+- {id: S05, lang: id, tier: standard, text: "kenapa tombol login tidak merespon di mobile?"}
+- {id: S06, lang: mix, tier: standard, text: "fix error ini: TypeError: 'NoneType' object is not subscriptable"}
+- {id: S07, lang: id, tier: standard, text: "tambahkan pagination di endpoint list orders"}
+- {id: S08, lang: en, tier: standard, text: "implement a function that merges two sorted lists"}
+- {id: S09, lang: id, tier: standard, text: "bagaimana cara upload file ke S3 pakai boto3?"}
+- {id: S10, lang: id, tier: standard, text: "buat fungsi untuk hitung total harga dengan diskon"}
+- {id: S11, lang: en, tier: standard, text: "update requests to the latest version and check for breaking changes"}
+- {id: S12, lang: id, tier: standard, text: "tolong tambahkan logging di service payment"}
+- {id: S13, lang: en, tier: standard, text: "why is this test failing after I changed the date format?"}
+- {id: S14, lang: id, tier: standard, text: "bikin script untuk backup database tiap malam"}
+- {id: S15, lang: id, tier: standard, text: "tambahkan dark mode toggle di settings"}
+- {id: S16, lang: id, tier: standard, text: "fix bug: tombol back tidak kembali ke halaman sebelumnya"}
+- {id: S17, lang: en, tier: standard, text: "implement retry with exponential backoff for the HTTP client"}
+- {id: S18, lang: id, tier: standard, text: "tolong buat CRUD untuk entitas Product"}
+- {id: S19, lang: id, tier: standard, text: "kenapa query ini lambat? SELECT * FROM orders WHERE status = 'x'"}
+- {id: S20, lang: en, tier: standard, text: "make the sidebar collapsible and keep its state in localStorage"}
+- {id: S21, lang: id, tier: standard, text: "buat cron job untuk kirim email pengingat"}
+- {id: S22, lang: en, tier: standard, text: "add type hints to the functions in utils.py"}
+- {id: S23, lang: id, tier: standard, text: "parse CSV ini dan hitung rata-rata kolom harga"}
+- {id: S24, lang: id, tier: standard, text: "ada error 500 di endpoint checkout, cek kodenya"}
+- {id: S25, lang: en, tier: standard, text: "implement a debounced search box"}
+- {id: S26, lang: id, tier: standard, text: "tambahkan tombol export ke CSV di tabel laporan"}
+- {id: S27, lang: id, tier: standard, text: "ubah warna button sesuai design figma"}
+- {id: S28, lang: id, tier: standard, text: "tolong bikin unit test untuk fungsi calculate_tax"}
+- {id: S29, lang: en, tier: standard, text: "why did this crash? Traceback (most recent call last): KeyError: 'id'"}
+- {id: S30, lang: en, tier: standard, text: "this endpoint returns 500 on an empty payload, can you look at the handler"}
+- {id: H01, lang: mix, tier: heavy, text: "tolong refactor service ini biar nggak ada N+1"}
+- {id: H02, lang: id, tier: heavy, text: "rancang arsitektur microservice untuk sistem pembayaran"}
+- {id: H03, lang: en, tier: heavy, text: "debug a race condition that shows up in the worker queue"}
+- {id: H04, lang: id, tier: heavy, text: "review security untuk alur auth kami, cari celah apa saja"}
+- {id: H05, lang: id, tier: heavy, text: "buat rencana migrasi dari MySQL ke PostgreSQL bertahap"}
+- {id: H06, lang: en, tier: heavy, text: "refactor the auth flow across modules: login, session, and billing"}
+- {id: H07, lang: en, tier: heavy, text: "design a plugin system that lets third parties add providers"}
+- {id: H08, lang: id, tier: heavy, text: "test di CI kadang lulus kadang gagal, tolong investigasi"}
+- {id: H09, lang: id, tier: heavy, text: "optimasi performa endpoint search, saat ini p99 2 detik"}
+- {id: H10, lang: id, tier: heavy, text: "buat langkah-langkah bertahap untuk memecah monolith jadi modul"}
+- {id: H11, lang: en, tier: heavy, text: "analyze the root cause of the deadlock in our connection pool"}
+- {id: H12, lang: en, tier: heavy, text: "perform a security audit of the upload pipeline"}
+- {id: H13, lang: en, tier: heavy, text: "migrate the whole codebase from Pydantic v1 to v2"}
+- {id: H14, lang: id, tier: heavy, text: "tolong desain ulang sistem notifikasi supaya bisa multi-tenant"}
+- {id: H15, lang: en, tier: heavy, text: "restructure the layering across api/routes.py, db/models.py, workers/sync.py and ui/app.tsx"}
+- {id: H16, lang: id, tier: heavy, text: "bagaimana merancang sistem caching terdistribusi yang konsisten"}
+- {id: H17, lang: id, tier: heavy, text: "security review: apakah JWT secret kami aman dan bagaimana rotasinya?"}
+- {id: H18, lang: id, tier: heavy, text: "rancang roadmap migrasi auth dari session ke OAuth2 dalam beberapa tahap"}
+- {id: H19, lang: id, tier: heavy, text: "review arsitektur aplikasi ini dan beri saran perbaikan"}
+- {id: H20, lang: en, tier: heavy, text: "optimize the batch import job, it takes 4 hours for 1M rows"}
+- {id: H21, lang: id, tier: heavy, text: "tolong refactor modul billing dan pisahkan dari core"}
+- {id: H22, lang: en, tier: heavy, text: "design the schema for a multi-currency ledger"}
+- {id: H23, lang: id, tier: heavy, text: "migrasi data dari tabel lama ke skema baru tanpa downtime"}
+- {id: H24, lang: id, tier: heavy, text: "bug race condition: dua request bisa membuat order ganda"}
+- {id: H25, lang: id, tier: heavy, text: "analisis dampak perubahan API v2 ke semua client"}
+- {id: H26, lang: en, tier: heavy, text: "propose a multi-step plan to add SSO, with milestones"}
+- {id: H27, lang: id, tier: heavy, text: "rancang API gateway, tolong sertakan trade-off-nya"}
+- {id: H28, lang: en, tier: heavy, text: "profile shows the render loop is hot, analyze the performance regression"}
+- {id: H29, lang: en, tier: heavy, text: "refactor: move all validation logic out of controllers into the domain layer"}
+- {id: H30, lang: id, tier: heavy, text: "tambahkan field phone di model User dan migrasi tabelnya"}
