@@ -12,7 +12,12 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationError, InvalidRequestError
 from free_claude_code.application.ports import ProviderResolver, RequestRuntimeLease
 from free_claude_code.application.routing import ModelRouter, supports_native_messages
-from free_claude_code.autorouter.auto import is_auto_model, select_auto_model
+from free_claude_code.autorouter.auto import (
+    TIER_LOCK,
+    auto_keys,
+    is_auto_model,
+    select_auto_model,
+)
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
@@ -177,6 +182,11 @@ def _auto_tier_models(settings: Settings) -> TierModels:
     )
 
 
+def _is_provider_failure(response: object) -> bool:
+    status = getattr(response, "status_code", None)
+    return isinstance(status, int) and (status == 429 or status >= 500)
+
+
 async def _create_messages_response(
     services: ApiServices,
     request_data: MessagesRequest | JsonObject,
@@ -185,6 +195,8 @@ async def _create_messages_response(
     request_headers: Mapping[str, str] | None = None,
 ) -> object:
     lease: RequestRuntimeLease | None = None
+    auto_session: str | None = None
+    auto_turn = ""
     try:
         lease = await services.requests.acquire()
         raw = (
@@ -193,6 +205,7 @@ async def _create_messages_response(
             else request_data
         )
         if is_auto_model(raw.get("model")):
+            auto_session, auto_turn = auto_keys(raw)
             raw = {
                 **raw,
                 "model": select_auto_model(raw, _auto_tier_models(lease.settings)),
@@ -244,6 +257,8 @@ async def _create_messages_response(
         else:
             assert isinstance(request_data, MessagesRequest)
             response = await handler.create(request_data, request_id=request_id)
+        if auto_session is not None and _is_provider_failure(response):
+            TIER_LOCK.escalate(auto_session, auto_turn)
     except ApplicationError as exc:
         if lease is not None:
             await lease.release()
