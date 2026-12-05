@@ -78,6 +78,7 @@ ROUTING_FIELDS = (
     "auto_standard_models",
     "auto_heavy_models",
     "auto_escalate_error_streak",
+    "auto_routing_prices",
 )
 REASONING_FIELDS = (
     "reasoning_policy",

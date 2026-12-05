@@ -1,6 +1,7 @@
 """Resolve the ``auto`` virtual model to a concrete ``provider/model`` ref."""
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from loguru import logger
@@ -21,6 +22,22 @@ from .turn import (
 TIER_LOCK = TierLock()
 
 
+@dataclass(frozen=True, slots=True)
+class AutoDecision:
+    """Routing outcome for one request. Holds no prompt text."""
+
+    model: str
+    session: str | None
+    turn: str
+    proposed: Tier
+    locked: Tier
+    served: Tier
+    confidence: float
+    reasons: tuple[str, ...]
+    secondary: bool
+    escalations: tuple[str, ...] = ()
+
+
 def is_auto_model(model: object) -> bool:
     return isinstance(model, str) and model.strip() == AUTO_MODEL
 
@@ -31,34 +48,46 @@ def auto_keys(raw: Mapping[str, Any]) -> tuple[str | None, str]:
     return session_key(raw.get("metadata")), turn_key(turn_messages)
 
 
-def select_auto_model(
+def route_auto(
     raw: Mapping[str, Any],
     models: TierModels,
     lock: TierLock = TIER_LOCK,
     error_streak_limit: int | None = None,
     accepts: Callable[[str], bool] | None = None,
-) -> str:
-    """Pick the model ref for this request. Logs decisions, never text."""
+) -> AutoDecision:
+    """Pick the model for this request. Logs decisions, never text."""
     messages = raw.get("messages")
     if not isinstance(messages, list):
         raise InvalidRequestError("auto model requires a messages list.")
     tools = raw.get("tools")
     has_tools = bool(tools)
+    session, turn = auto_keys(raw)
 
     if is_title_request(messages, has_tools=has_tools):
-        chosen_tier, ref = _choose(models.candidates(Tier.LIGHT), accepts)
-        logger.debug("AUTO title request -> tier={} model={}", chosen_tier, ref)
-        return ref
+        candidates = models.candidates(Tier.LIGHT)
+        served, ref = _choose(candidates, accepts)
+        logger.debug("AUTO title request -> tier={} model={}", served, ref)
+        return AutoDecision(
+            model=ref,
+            session=session,
+            turn=turn,
+            proposed=Tier.LIGHT,
+            locked=Tier.LIGHT,
+            served=served,
+            confidence=1.0,
+            reasons=("title_request",),
+            secondary=ref != candidates[0][1],
+        )
 
     text = current_turn_text(messages) or ""
     decision = classify(
         build_context(text, message_count=len(messages), has_tools=has_tools)
     )
-    session, turn = auto_keys(raw)
     # No session_id: decide per request, no lock (avoids sharing a lock across sessions).
     locked_tier = (
         decision.tier if session is None else lock.decide(session, turn, decision.tier)
     )
+    escalations: tuple[str, ...] = ()
     if (
         session is not None
         and error_streak_limit is not None
@@ -66,17 +95,46 @@ def select_auto_model(
     ):
         lock.escalate(session, turn, "tool_error_streak")
         locked_tier = lock.decide(session, turn, locked_tier)
-    chosen_tier, ref = _choose(models.candidates(locked_tier), accepts)
+        escalations = ("tool_error_streak",)
+    candidates = models.candidates(locked_tier)
+    served, ref = _choose(candidates, accepts)
     logger.info(
         "AUTO decision: proposed={} locked={} served={} model={} signals={} turn={}",
         decision.tier.value,
         locked_tier.value,
-        chosen_tier.value,
+        served.value,
         ref,
         ",".join(decision.reasons),
         turn,
     )
-    return ref
+    return AutoDecision(
+        model=ref,
+        session=session,
+        turn=turn,
+        proposed=decision.tier,
+        locked=locked_tier,
+        served=served,
+        confidence=decision.confidence,
+        reasons=decision.reasons,
+        secondary=ref != candidates[0][1],
+        escalations=escalations,
+    )
+
+
+def select_auto_model(
+    raw: Mapping[str, Any],
+    models: TierModels,
+    lock: TierLock = TIER_LOCK,
+    error_streak_limit: int | None = None,
+    accepts: Callable[[str], bool] | None = None,
+) -> str:
+    return route_auto(
+        raw,
+        models,
+        lock,
+        error_streak_limit=error_streak_limit,
+        accepts=accepts,
+    ).model
 
 
 def _choose(

@@ -1,0 +1,144 @@
+"""Aggregate routing decision logs and print them via ``fcc-routing stats``."""
+
+import argparse
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from free_claude_code.config.loader import get_settings
+
+from .decision_log import log_path
+
+_SINCE_RE = re.compile(r"(\d+)([mhd])")
+_TIERS = ("light", "standard", "heavy")
+
+
+def _parse_object(raw: str) -> dict[str, object]:
+    parsed: object = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("expected a JSON object")
+    return {str(key): value for key, value in parsed.items()}
+
+
+def parse_since(value: str, now: datetime) -> datetime:
+    match = _SINCE_RE.fullmatch(value.strip())
+    if match is None:
+        raise ValueError(f"invalid --since {value!r}; use e.g. 30m, 24h, 7d")
+    amount, unit = int(match.group(1)), match.group(2)
+    if unit == "m":
+        return now - timedelta(minutes=amount)
+    if unit == "h":
+        return now - timedelta(hours=amount)
+    return now - timedelta(days=amount)
+
+
+def parse_prices(raw: str | None) -> dict[str, float]:
+    """Parse ``{"light": 0, "heavy": 3}`` ($ per 1M input tokens). Missing tier = 0."""
+    prices = dict.fromkeys(_TIERS, 0.0)
+    if not raw:
+        return prices
+    for tier, value in _parse_object(raw).items():
+        if tier not in prices:
+            raise ValueError(f"unknown tier in AUTO_ROUTING_PRICES: {tier!r}")
+        prices[tier] = float(str(value))
+    return prices
+
+
+def read_records(path: Path, since: datetime) -> list[dict[str, object]]:
+    if not path.exists():
+        return []
+    rows = [
+        _parse_object(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    return [row for row in rows if datetime.fromisoformat(str(row["ts"])) >= since]
+
+
+@dataclass(frozen=True, slots=True)
+class Summary:
+    total: int
+    served: dict[str, int]
+    escalation_rate: float
+    secondary_rate: float
+    input_tokens: int
+    cost: float
+    baseline_cost: float
+    avg_latency_ms: float
+
+
+def aggregate(
+    rows: Sequence[Mapping[str, object]], prices: dict[str, float]
+) -> Summary:
+    """Cost uses input tokens only (output tokens are not logged on streams)."""
+    total = len(rows)
+    tokens = [int(str(row["input_tokens"])) for row in rows]
+    served = [str(row["served"]) for row in rows]
+    cost = sum(t * prices[tier] for t, tier in zip(tokens, served, strict=True))
+    latencies = [int(str(row["latency_ms"])) for row in rows]
+    return Summary(
+        total=total,
+        served={tier: served.count(tier) for tier in _TIERS},
+        escalation_rate=_rate(sum(bool(row["escalations"]) for row in rows), total),
+        secondary_rate=_rate(sum(bool(row["secondary"]) for row in rows), total),
+        input_tokens=sum(tokens),
+        cost=cost / 1_000_000,
+        baseline_cost=sum(tokens) * prices["heavy"] / 1_000_000,
+        avg_latency_ms=(sum(latencies) / total) if total else 0,
+    )
+
+
+def _rate(part: int, total: int) -> float:
+    return part / total if total else 0.0
+
+
+def render(summary: Summary, since_label: str) -> str:
+    lines = [
+        f"Auto routing stats (since {since_label})",
+        f"decisions        {summary.total}",
+    ]
+    for tier in _TIERS:
+        count = summary.served[tier]
+        share = _rate(count, summary.total) * 100
+        lines.append(f"  {tier:<14} {count:>6}  ({share:5.1f}%)")
+    lines += [
+        f"escalation rate  {summary.escalation_rate * 100:.1f}%",
+        f"secondary rate   {summary.secondary_rate * 100:.1f}%"
+        "  (served by non-primary model in tier)",
+        f"input tokens     {summary.input_tokens} (estimated, chars/4)",
+        f"est. cost        ${summary.cost:.4f}",
+        f"always-HEAVY     ${summary.baseline_cost:.4f}",
+        f"saved            ${summary.baseline_cost - summary.cost:.4f}",
+        f"avg latency      {summary.avg_latency_ms:.0f} ms (to response start)",
+    ]
+    return "\n".join(lines)
+
+
+@dataclass
+class _Args:
+    command: str = ""
+    since: str = "7d"
+    path: Path | None = None
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="fcc-routing")
+    sub = parser.add_subparsers(dest="command", required=True)
+    stats = sub.add_parser("stats", help="Summarize auto routing decisions.")
+    stats.add_argument("--since", default="7d", help="Window: 30m, 24h, 7d.")
+    stats.add_argument("--path", type=Path, default=None, help="Decision log file.")
+    args = parser.parse_args(argv, namespace=_Args())
+
+    now = datetime.now(UTC)
+    since = parse_since(args.since, now)
+    prices = parse_prices(get_settings().auto_routing_prices)
+    rows = read_records(args.path or log_path(), since)
+    print(render(aggregate(rows, prices), args.since))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

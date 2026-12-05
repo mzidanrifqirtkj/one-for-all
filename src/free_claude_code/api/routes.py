@@ -1,6 +1,7 @@
 """FastAPI route handlers."""
 
 import json
+import time
 from collections.abc import Mapping
 from typing import Annotated, Any, cast
 
@@ -14,11 +15,13 @@ from free_claude_code.application.ports import ProviderResolver, RequestRuntimeL
 from free_claude_code.application.routing import ModelRouter, supports_native_messages
 from free_claude_code.autorouter.auto import (
     TIER_LOCK,
+    AutoDecision,
     auto_keys,
     is_auto_model,
-    select_auto_model,
+    route_auto,
 )
 from free_claude_code.autorouter.capability import make_accepts, request_needs
+from free_claude_code.autorouter.decision_log import record_auto_decision
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
@@ -216,6 +219,9 @@ async def _create_messages_response(
     lease: RequestRuntimeLease | None = None
     auto_session: str | None = None
     auto_turn = ""
+    auto_decision: AutoDecision | None = None
+    auto_escalation: str | None = None
+    auto_started = time.monotonic()
     try:
         lease = await services.requests.acquire()
         raw = (
@@ -225,15 +231,13 @@ async def _create_messages_response(
         )
         if lease.settings.auto_routing_enabled and is_auto_model(raw.get("model")):
             auto_session, auto_turn = auto_keys(raw)
-            raw = {
-                **raw,
-                "model": select_auto_model(
-                    raw,
-                    _auto_tier_models(lease.settings),
-                    error_streak_limit=lease.settings.auto_escalate_error_streak,
-                    accepts=make_accepts(request_needs(raw), lease.model_info),
-                ),
-            }
+            auto_decision = route_auto(
+                raw,
+                _auto_tier_models(lease.settings),
+                error_streak_limit=lease.settings.auto_escalate_error_streak,
+                accepts=make_accepts(request_needs(raw), lease.model_info),
+            )
+            raw = {**raw, "model": auto_decision.model}
             request_data = raw
         router = ModelRouter(lease.settings)
         model = raw.get("model")
@@ -283,8 +287,17 @@ async def _create_messages_response(
             response = await handler.create(request_data, request_id=request_id)
         if auto_session is not None and _is_provider_failure(response):
             TIER_LOCK.escalate(auto_session, auto_turn, "provider_failure")
+            auto_escalation = "provider_failure"
         elif auto_session is not None and _is_context_overflow(response):
             TIER_LOCK.escalate(auto_session, auto_turn, "context_window_exceeded")
+            auto_escalation = "context_window_exceeded"
+        if auto_decision is not None:
+            record_auto_decision(
+                auto_decision,
+                raw,
+                latency_ms=int((time.monotonic() - auto_started) * 1000),
+                escalation=auto_escalation,
+            )
     except ApplicationError as exc:
         if lease is not None:
             await lease.release()

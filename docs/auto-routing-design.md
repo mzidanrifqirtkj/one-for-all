@@ -119,6 +119,15 @@ Escalation is a separate step: `TierLock.escalate(session, turn)` after a 429 or
 4. Which endpoints must support `auto`? Default: `/v1/messages` only for v1.
 5. Should keyword lists be configurable? Default: hardcoded in `classify.py` for MVP, moved to config later.
 
+## Observability
+
+- One JSONL record per decision in `~/.fcc/routing/decisions.jsonl`: `ts`, `session` hash, `turn`, `tier`, `confidence`, `reasons`, `served` tier, `secondary` (non-primary model in tier), `escalations`, `input_tokens`, `latency_ms`.
+- No prompt or response text. Redacted-sample mode is deferred and off.
+- `fcc-routing stats --since 7d` reports tier distribution, escalation rate, secondary rate, estimated cost, and always-HEAVY baseline.
+- Cost uses input tokens only, because output tokens are not logged on streams.
+- Fallback rate is not available in v1. The secondary rate is used instead.
+- Latency is time to response start.
+
 ## Next
 
 - Observability: JSON Lines decision log (no prompt text) and a savings report.
