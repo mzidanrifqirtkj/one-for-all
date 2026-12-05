@@ -24,13 +24,10 @@ def is_auto_model(model: object) -> bool:
     return isinstance(model, str) and model.strip() == AUTO_MODEL
 
 
-def auto_keys(raw: Mapping[str, Any]) -> tuple[str, str]:
+def auto_keys(raw: Mapping[str, Any]) -> tuple[str | None, str]:
     messages = raw.get("messages")
     turn_messages: list[object] = messages if isinstance(messages, list) else []
-    return (
-        session_key(raw.get("metadata"), raw.get("system")),
-        turn_key(turn_messages),
-    )
+    return session_key(raw.get("metadata")), turn_key(turn_messages)
 
 
 def select_auto_model(
@@ -53,9 +50,11 @@ def select_auto_model(
 
     text = current_turn_text(messages) or ""
     result = classify(text, has_tools=has_tools)
-    session = session_key(raw.get("metadata"), raw.get("system"))
-    turn = turn_key(messages)
-    locked_tier = lock.decide(session, turn, result.tier)
+    session, turn = auto_keys(raw)
+    # No session_id: decide per request, no lock (avoids sharing a lock across sessions).
+    locked_tier = (
+        result.tier if session is None else lock.decide(session, turn, result.tier)
+    )
     pick = models.pick(locked_tier)
     chosen_tier, ref = _required(pick)
     logger.info(

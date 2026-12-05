@@ -49,6 +49,8 @@ Because `resolve` must know the request body (messages, tools) to classify, the 
 
 Default: B for MVP (smallest diff, Messages is the Claude Code path). Revisit for other endpoints after the MVP.
 
+Option B must substitute the model in both `raw` and `request_data`. `resolve("auto")` silently falls back to `settings.model`, so an unsubstituted `request_data.model` is wrong. Implemented in `_create_messages_response` by rebinding `request_data = raw` before validation. `ModelRouter.resolve` callers (messages, count_tokens, responses) are untouched; `auto` is unsupported there in MVP.
+
 ## Turn detection (verified by capture)
 
 Method: mock Anthropic endpoint on `127.0.0.1:8765` behind `ANTHROPIC_BASE_URL`, `claude -p` two turns with `--continue`, raw request bodies saved. Also scanned 171 local Claude Code transcripts.
@@ -58,7 +60,7 @@ Captured facts:
 - Plain-prompt turn 2 is `content` as a bare **string** (`"dan 3+3?"`), not a block list. Turn detection must accept both forms.
 - Harness injects messages with `role: "system"` mid-history (SessionStart hook, `UserPromptSubmit hook additional context`). Ignore non-`user` roles.
 - `tool_result`-only user messages are common (transcripts: 2278 tool_result blocks vs 27 text blocks in list form). Not turn starts.
-- Side request: Claude Code also sends a title-generation call with a single user message wrapped in `<session>…</session>`, no history. It contains human text, so it would look like a new turn. Filter by: no prior assistant message and `max_tokens` small or no `tools`. Verify before turn module lands.
+- Side request: Claude Code also sends a title-generation call with a single user message wrapped in `<session>…</session>`, no history. It contains human text, so it would look like a new turn. Title predicate (single definition, used in code): `not has_tools AND no message with role "assistant"`. Only `tools` and `messages` are checked, not `max_tokens`. A first real turn has tools, so it is not caught by this rule.
 
 Rule: turn starts at the latest `user` message whose content has human text (string, or a `text` block not starting with `<system-reminder>`). All later requests until the next such message are the same turn.
 
@@ -68,7 +70,7 @@ Tier lock needs per-turn state keyed by a stable session key. Options:
 - Derive key from `metadata.user_id` (Claude Code sends this) plus a hash of the first user message of the turn.
 - Pure derivation, no server state: turn key = hash of the first human text of the current turn. Locking by recomputing from history is stateless and survives restarts, but tier must be recomputed each request. Needs a cache keyed by turn key to keep "decided once".
 
-Default: in-memory LRU keyed by `(metadata.user_id, turn_key)`, bounded size. Lost on restart: acceptable, tier re-decided on next request of the turn (noted as ceiling).
+Default: in-memory bounded LRU keyed by `(session_id, turn_key)`, where `session_id` is parsed from `metadata.user_id` (see Open questions 2). Lost on restart: acceptable, tier re-decided on next request of the turn (noted as ceiling).
 
 ## Config
 
@@ -85,8 +87,8 @@ Decision log records: tier, signals fired (names only), chosen model ref, turn k
 ## Open questions (state + default)
 
 1. Harness reminder placement: **resolved.** Separate `text` blocks starting with `<system-reminder>`, same user message as human text.
-2. Session key: **resolved.** `metadata.user_id` is a JSON string containing `session_id` (stable per Claude Code session). Parse `session_id`; fall back to a hash of the system prompt if absent.
-3. Title-generation side request (new): open. Default: skip classification when request has no tools and no prior assistant message.
+2. Session key: **resolved.** `metadata.user_id` is a JSON string; parse `session_id` from it. If absent, there is no session key and no lock is used: the tier is decided per request. A system-prompt hash is NOT used, because Claude Code sends the same system prompt in every session.
+3. Title-generation side request: **resolved.** Routed to LIGHT, not locked (see Turn detection).
 4. Restart behavior: default in-memory only; tier re-decided after restart.
 5. `auto` on non-Messages endpoints: default unsupported in MVP, returns clear error.
 

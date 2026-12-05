@@ -54,8 +54,8 @@ def is_title_request(messages: Sequence[object], *, has_tools: bool) -> bool:
     )
 
 
-def session_key(metadata: Mapping[str, object] | None, system: object) -> str:
-    """Stable session key: ``session_id`` from ``metadata.user_id``, else a system hash."""
+def session_key(metadata: Mapping[str, object] | None) -> str | None:
+    """``session_id`` parsed from the JSON string in ``metadata.user_id``, or None."""
     raw = metadata.get("user_id") if metadata else None
     if isinstance(raw, str):
         parsed: object
@@ -67,8 +67,7 @@ def session_key(metadata: Mapping[str, object] | None, system: object) -> str:
             session_id = parsed.get("session_id")
             if isinstance(session_id, str):
                 return session_id
-    digest = hashlib.sha256(json.dumps(system, sort_keys=True, default=str).encode())
-    return digest.hexdigest()[:16]
+    return None
 
 
 def turn_key(messages: Sequence[object]) -> str:

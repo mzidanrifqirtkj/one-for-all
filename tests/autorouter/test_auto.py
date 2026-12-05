@@ -57,7 +57,12 @@ def test_title_request_has_no_tools_and_no_assistant_turn() -> None:
 
 def test_session_key_reads_session_id_from_user_id() -> None:
     metadata = {"user_id": '{"session_id": "abc-123"}'}
-    assert session_key(metadata, "sys") == "abc-123"
+    assert session_key(metadata) == "abc-123"
+
+
+def test_session_key_is_none_without_session_id() -> None:
+    assert session_key(None) is None
+    assert session_key({"user_id": "not-json"}) is None
 
 
 def test_tier_lock_only_escalates_within_a_turn() -> None:
