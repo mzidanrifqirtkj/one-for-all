@@ -12,6 +12,17 @@ from free_claude_code.autorouter.turn import (
     session_key,
 )
 
+
+def test_tier_lock_forgets_entries_after_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("free_claude_code.autorouter.turn.monotonic", lambda: clock[0])
+    lock = TierLock(ttl_seconds=60)
+
+    assert lock.decide("s", "t", Tier.HEAVY) is Tier.HEAVY
+    clock[0] += 61
+    assert lock.decide("s", "t", Tier.LIGHT) is Tier.LIGHT
+
+
 REMINDER = {"type": "text", "text": "<system-reminder>hook context</system-reminder>"}
 MODELS = TierModels(
     light=("openrouter/light",),

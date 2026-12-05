@@ -5,6 +5,7 @@ import json
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from threading import Lock
+from time import monotonic
 
 from loguru import logger
 
@@ -12,6 +13,7 @@ from .classify import Tier
 
 _REMINDER_PREFIX = "<system-reminder>"
 _MAX_LOCKS = 1024
+_LOCK_TTL_SECONDS = 6 * 60 * 60
 
 
 def human_text(message: Mapping[str, object]) -> str | None:
@@ -81,37 +83,47 @@ def turn_key(messages: Sequence[object]) -> str:
 class TierLock:
     """Bounded in-memory map of (session, turn) -> tier. Tier only moves up."""
 
-    def __init__(self) -> None:
-        self._locks: OrderedDict[tuple[str, str], Tier] = OrderedDict()
+    def __init__(self, ttl_seconds: float = _LOCK_TTL_SECONDS) -> None:
+        self._locks: OrderedDict[tuple[str, str], tuple[Tier, float]] = OrderedDict()
+        self._ttl = ttl_seconds
         self._mutex = Lock()
+
+    def _current(self, key: tuple[str, str], now: float) -> Tier | None:
+        entry = self._locks.get(key)
+        if entry is None or now - entry[1] > self._ttl:
+            self._locks.pop(key, None)
+            return None
+        return entry[0]
+
+    def _store(self, key: tuple[str, str], tier: Tier, now: float) -> None:
+        self._locks[key] = (tier, now)
+        self._locks.move_to_end(key)
+        while len(self._locks) > _MAX_LOCKS:
+            self._locks.popitem(last=False)
 
     def decide(self, session: str, turn: str, proposed: Tier) -> Tier:
         key = (session, turn)
+        now = monotonic()
         with self._mutex:
-            current = self._locks.get(key)
-            if current is None:
-                chosen = proposed
-            else:
-                chosen = max(current, proposed, key=_RANK.__getitem__)
-            self._locks[key] = chosen
-            self._locks.move_to_end(key)
-            while len(self._locks) > _MAX_LOCKS:
-                self._locks.popitem(last=False)
+            current = self._current(key, now)
+            chosen = (
+                proposed
+                if current is None
+                else max(current, proposed, key=_RANK.__getitem__)
+            )
+            self._store(key, chosen, now)
             return chosen
 
     def escalate(self, session: str, turn: str) -> None:
         """Raise the locked tier one step after a provider failure, capped at STANDARD."""
         key = (session, turn)
+        now = monotonic()
         with self._mutex:
-            current = self._locks.get(key, Tier.LIGHT)
-            self._locks[key] = _NEXT_TIER[current]
-            if self._locks[key] is not current:
-                logger.info(
-                    "AUTO escalated tier {} -> {}", current.name, self._locks[key].name
-                )
-            self._locks.move_to_end(key)
-            while len(self._locks) > _MAX_LOCKS:
-                self._locks.popitem(last=False)
+            current = self._current(key, now) or Tier.LIGHT
+            chosen = _NEXT_TIER[current]
+            if chosen is not current:
+                logger.info("AUTO escalated tier {} -> {}", current.name, chosen.name)
+            self._store(key, chosen, now)
 
 
 _RANK = {Tier.LIGHT: 0, Tier.STANDARD: 1, Tier.HEAVY: 2}

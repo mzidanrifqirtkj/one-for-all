@@ -52,14 +52,10 @@ def select_auto_model(
     decision = classify(
         build_context(text, message_count=len(messages), has_tools=has_tools)
     )
-    session = session_key(raw.get("metadata"), raw.get("system"))
-    turn = turn_key(messages)
-    locked_tier = lock.decide(session, turn, decision.tier)
-    result = classify(text, has_tools=has_tools)
     session, turn = auto_keys(raw)
     # No session_id: decide per request, no lock (avoids sharing a lock across sessions).
     locked_tier = (
-        result.tier if session is None else lock.decide(session, turn, result.tier)
+        decision.tier if session is None else lock.decide(session, turn, decision.tier)
     )
     pick = models.pick(locked_tier)
     chosen_tier, ref = _required(pick)

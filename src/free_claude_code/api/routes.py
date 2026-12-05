@@ -204,7 +204,7 @@ async def _create_messages_response(
             if isinstance(request_data, MessagesRequest)
             else request_data
         )
-        if is_auto_model(raw.get("model")):
+        if lease.settings.auto_routing_enabled and is_auto_model(raw.get("model")):
             auto_session, auto_turn = auto_keys(raw)
             raw = {
                 **raw,

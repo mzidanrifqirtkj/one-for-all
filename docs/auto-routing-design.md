@@ -20,6 +20,7 @@ Companion docs: [design/auto-routing-spike.md](./design/auto-routing-spike.md) h
 ## 3. What Claude Code sends
 
 - Each request carries `metadata.user_id`, a JSON string that includes `session_id`. This is the session key.
+- **Decision:** the session key comes only from `metadata.user_id`. There is no fallback hash of the system prompt, because Claude Code sends the same system prompt in every session. If `user_id` is missing, no tier is locked and each request is decided on its own.
 - A new user turn has a latest `user` message with human text. A tool continuation has only `tool_result` blocks in its latest `user` message. Harness messages wrapped in `<system-reminder>` are not human text.
 - Title requests have no tools and no prior assistant message. They are routed to LIGHT and do not lock a tier.
 - Captured examples and field details are in [design/auto-routing-spike.md](./design/auto-routing-spike.md#turn-detection-verified-by-capture).
@@ -27,7 +28,7 @@ Companion docs: [design/auto-routing-spike.md](./design/auto-routing-spike.md) h
 ## 4. Model picker and `/v1/models`
 
 - `GET /v1/models` (and `/muse-code/models`) lists models. Path handling is in [request_lifetime.py](../src/free_claude_code/api/request_lifetime.py) and [request_ids.py](../src/free_claude_code/api/request_ids.py).
-- `auto` is not yet listed. Adding it is a small change in the models listing: include `auto` as a virtual entry, but only when auto routing is enabled. This keeps behavior identical when it is off.
+- `auto` is listed in the Claude view of the models listing (`list_models` in [model_catalog.py](../src/free_claude_code/api/model_catalog.py)) only when `AUTO_ROUTING_ENABLED=true`. When the flag is off, the listing is unchanged.
 - Claude Code's `/model` picker shows what the proxy lists, so the same change makes `auto` selectable there.
 
 ## 5. Config
@@ -79,15 +80,16 @@ Escalation is a separate step: `TierLock.escalate(session, turn)` after a 429 or
 - **Misclassification.** Under-routing is the main risk. Keyword heuristics can send hard work to LIGHT. Mitigation: escalation on failure, and an LLM classifier later.
 - **Over-triggering HEAVY.** Words like "design" or "analisis" may send easy work to HEAVY. Mitigation: tune with logs.
 - **Escalation is status-only.** A provider that answers with a weak reply without an error will not escalate. Mitigation: out of scope for v1.
-- **Lock is in memory.** A restart clears locks. A turn may re-decide mid-way. Acceptable for v1.
-- **Identical prompts in one session** share a turn key. Accepted for the MVP.
+- **Lock is in memory.** A restart clears locks. A turn may re-decide mid-way. Acceptable for v1. The lock has a 6-hour TTL and a cap of 1024 entries (LRU).
+- **No `user_id`, no lock.** Requests without a session key are decided per request, so the tier can change within one turn. This is accepted, and a hash fallback is not used (see section 3).
 - **Non-Messages endpoints** (`/v1/responses`, chat completions, Gemini, count_tokens) do not handle `auto`. Clients using them get the default model.
 - **Prompt cache.** Switching models mid-session can break cache reuse. The tier lock limits switching to one turn.
 - **Privacy.** Logs record tier names and model refs only, never prompt or response text. Free or unknown-policy models need a guard (separate child issue).
 
 ## Open questions (default assumed)
 
-1. Should `auto` appear in `/v1/models` by default? Default: no, only when auto routing is enabled.
+1. Should `auto` appear in `/v1/models` by default? Decided: no, only when `AUTO_ROUTING_ENABLED=true`.
+6. Session key without a hash fallback. Decided: `metadata.user_id` only (see section 3).
 2. Escalation on failure: retry the failed request at a higher tier, or only raise the tier for later requests? Default: later requests only. Retry adds cost per failure.
 3. Is the escalation ceiling STANDARD or HEAVY? Default: STANDARD. HEAVY is chosen only by the classifier.
 4. Which endpoints must support `auto`? Default: `/v1/messages` only for v1.
