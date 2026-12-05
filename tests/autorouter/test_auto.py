@@ -57,7 +57,12 @@ def test_title_request_has_no_tools_and_no_assistant_turn() -> None:
 
 def test_session_key_reads_session_id_from_user_id() -> None:
     metadata = {"user_id": '{"session_id": "abc-123"}'}
-    assert session_key(metadata, "sys") == "abc-123"
+    assert session_key(metadata) == "abc-123"
+
+
+def test_session_key_is_none_without_session_id() -> None:
+    assert session_key(None) is None
+    assert session_key({"user_id": "not-json"}) is None
 
 
 def test_tier_lock_only_escalates_within_a_turn() -> None:
@@ -65,6 +70,22 @@ def test_tier_lock_only_escalates_within_a_turn() -> None:
     assert lock.decide("s", "t", Tier.STANDARD) is Tier.STANDARD
     assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
     assert lock.decide("s", "t", Tier.HEAVY) is Tier.HEAVY
+
+
+def test_escalate_raises_one_tier_and_stops_at_standard() -> None:
+    lock = TierLock()
+    assert lock.decide("s", "t", Tier.LIGHT) is Tier.LIGHT
+    lock.escalate("s", "t")
+    assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
+    lock.escalate("s", "t")
+    lock.escalate("s", "t")
+    assert lock.decide("s", "t", Tier.LIGHT) is Tier.STANDARD
+
+
+def test_escalate_is_scoped_to_its_turn() -> None:
+    lock = TierLock()
+    lock.escalate("s", "t1")
+    assert lock.decide("s", "t2", Tier.LIGHT) is Tier.LIGHT
 
 
 def test_select_routes_light_turn_to_light_model() -> None:

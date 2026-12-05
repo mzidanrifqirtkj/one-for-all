@@ -1,0 +1,100 @@
+# Design: complexity-aware `auto` routing
+
+Spike for the auto routing epic. Records how requests flow today and where the router hooks in. No behavior change in this document.
+
+Companion docs: [design/auto-routing-spike.md](./design/auto-routing-spike.md) holds the captured request evidence and open-question decisions.
+
+## 1. Where the requested model is resolved
+
+- `ModelRouter.resolve(claude_model_name)` in [routing.py](../src/free_claude_code/application/routing.py) (~line 131) maps a Claude model name to a `provider/model` ref.
+- Tier mapping comes from `MODEL`, `MODEL_OPUS`, `MODEL_SONNET`, `MODEL_HAIKU`, and `MODEL_FABLE` settings. Claude Code's tier name picks which one.
+- `_resolve_model_ref` (~line 270) falls back to `settings.model` for unknown names. This is why `auto` must be replaced before `resolve` runs.
+- Fallback models are applied in the application layer: [runner.py](../src/free_claude_code/application/model_fallback/runner.py) and [decision.py](../src/free_claude_code/application/model_fallback/decision.py). They try the next model within one request.
+
+## 2. Format translation
+
+- Requests arrive in Anthropic Messages format at `POST /v1/messages` in [routes.py](../src/free_claude_code/api/routes.py).
+- Provider adapters translate to and from each provider's format. Streaming events, `tool_use` and `tool_result` blocks, and `thinking` blocks pass through these adapters.
+- The auto router sits before this layer and only changes the model field. It does not touch message content, so translation and passthrough are unchanged.
+
+## 3. What Claude Code sends
+
+- Each request carries `metadata.user_id`, a JSON string that includes `session_id`. This is the session key.
+- A new user turn has a latest `user` message with human text. A tool continuation has only `tool_result` blocks in its latest `user` message. Harness messages wrapped in `<system-reminder>` are not human text.
+- Title requests have no tools and no prior assistant message. They are routed to LIGHT and do not lock a tier.
+- Captured examples and field details are in [design/auto-routing-spike.md](./design/auto-routing-spike.md#turn-detection-verified-by-capture).
+
+## 4. Model picker and `/v1/models`
+
+- `GET /v1/models` (and `/muse-code/models`) lists models. Path handling is in [request_lifetime.py](../src/free_claude_code/api/request_lifetime.py) and [request_ids.py](../src/free_claude_code/api/request_ids.py).
+- `auto` is not yet listed. Adding it is a small change in the models listing: include `auto` as a virtual entry, but only when auto routing is enabled. This keeps behavior identical when it is off.
+- Claude Code's `/model` picker shows what the proxy lists, so the same change makes `auto` selectable there.
+
+## 5. Config
+
+- Settings live in [settings.py](../src/free_claude_code/config/settings.py). Auto routing adds `AUTO_LIGHT_MODELS`, `AUTO_STANDARD_MODELS`, and `AUTO_HEAVY_MODELS` (lines ~442–448). Each is an ordered, comma-separated list of `provider/model` refs.
+- Values are parsed and validated by `parse_tier_models` in [tiers.py](../src/free_claude_code/autorouter/tiers.py).
+- Env vars are the MVP. The Admin UI can read the same fields later. No model names are hardcoded.
+
+## 6. Hook point and files
+
+Smallest hook: in `_create_messages_response` in [routes.py](../src/free_claude_code/api/routes.py), before the request is built. There we:
+
+1. Check `is_auto_model(raw["model"])`.
+2. Call `select_auto_model(raw, tier_models, TIER_LOCK)` in [auto.py](../src/free_claude_code/autorouter/auto.py). It returns a real `provider/model` ref.
+3. Substitute that ref into both `raw` and `request_data`. Substituting only one leaves `auto` in place, and `resolve("auto")` then silently falls back to `settings.model`.
+
+Files that change:
+- [routes.py](../src/free_claude_code/api/routes.py): the hook and the failure check for escalation.
+- `src/free_claude_code/autorouter/` (new subpackage): `classify.py`, `turn.py`, `tiers.py`, `auto.py`.
+- [settings.py](../src/free_claude_code/config/settings.py): three tier settings.
+- `tests/autorouter/` and `tests/contracts/test_import_boundaries.py` (allowed dependencies for the new package).
+
+Edits to existing code stay limited to the hook, settings, and models listing.
+
+## Proposed interface
+
+```python
+@dataclass(frozen=True, slots=True)
+class RoutingDecision:
+    tier: Tier  # LIGHT | STANDARD | HEAVY
+    model_ref: str  # provider/model, already chosen from the tier list
+    locked: bool  # True when the tier is locked for this turn
+    reason: str  # short code such as "classifier", "locked", "title"
+
+
+def decide(
+    request: Mapping[str, object],  # raw Anthropic Messages body
+    session: TierLock,  # per-session, per-turn lock state
+    tiers: TierModels,
+) -> RoutingDecision: ...
+```
+
+The current code uses `select_auto_model` and `TierLock.decide`. `decide` above is the target shape for consolidating them. It returns a decision object rather than just a string, so logs and the savings report can read the reason.
+
+Escalation is a separate step: `TierLock.escalate(session, turn)` after a 429 or 5xx response. It moves the tier up one step and stops at STANDARD.
+
+## Risks
+
+- **Misclassification.** Under-routing is the main risk. Keyword heuristics can send hard work to LIGHT. Mitigation: escalation on failure, and an LLM classifier later.
+- **Over-triggering HEAVY.** Words like "design" or "analisis" may send easy work to HEAVY. Mitigation: tune with logs.
+- **Escalation is status-only.** A provider that answers with a weak reply without an error will not escalate. Mitigation: out of scope for v1.
+- **Lock is in memory.** A restart clears locks. A turn may re-decide mid-way. Acceptable for v1.
+- **Identical prompts in one session** share a turn key. Accepted for the MVP.
+- **Non-Messages endpoints** (`/v1/responses`, chat completions, Gemini, count_tokens) do not handle `auto`. Clients using them get the default model.
+- **Prompt cache.** Switching models mid-session can break cache reuse. The tier lock limits switching to one turn.
+- **Privacy.** Logs record tier names and model refs only, never prompt or response text. Free or unknown-policy models need a guard (separate child issue).
+
+## Open questions (default assumed)
+
+1. Should `auto` appear in `/v1/models` by default? Default: no, only when auto routing is enabled.
+2. Escalation on failure: retry the failed request at a higher tier, or only raise the tier for later requests? Default: later requests only. Retry adds cost per failure.
+3. Is the escalation ceiling STANDARD or HEAVY? Default: STANDARD. HEAVY is chosen only by the classifier.
+4. Which endpoints must support `auto`? Default: `/v1/messages` only for v1.
+5. Should keyword lists be configurable? Default: hardcoded in `classify.py` for MVP, moved to config later.
+
+## Next
+
+- Observability: JSON Lines decision log (no prompt text) and a savings report.
+- Session compatibility and privacy guard.
+- Optional small-LLM classifier for ambiguous prompts.

@@ -6,6 +6,8 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from threading import Lock
 
+from loguru import logger
+
 from .classify import Tier
 
 _REMINDER_PREFIX = "<system-reminder>"
@@ -54,8 +56,8 @@ def is_title_request(messages: Sequence[object], *, has_tools: bool) -> bool:
     )
 
 
-def session_key(metadata: Mapping[str, object] | None, system: object) -> str:
-    """Stable session key: ``session_id`` from ``metadata.user_id``, else a system hash."""
+def session_key(metadata: Mapping[str, object] | None) -> str | None:
+    """``session_id`` parsed from the JSON string in ``metadata.user_id``, or None."""
     raw = metadata.get("user_id") if metadata else None
     if isinstance(raw, str):
         parsed: object
@@ -67,8 +69,7 @@ def session_key(metadata: Mapping[str, object] | None, system: object) -> str:
             session_id = parsed.get("session_id")
             if isinstance(session_id, str):
                 return session_id
-    digest = hashlib.sha256(json.dumps(system, sort_keys=True, default=str).encode())
-    return digest.hexdigest()[:16]
+    return None
 
 
 def turn_key(messages: Sequence[object]) -> str:
@@ -98,5 +99,25 @@ class TierLock:
                 self._locks.popitem(last=False)
             return chosen
 
+    def escalate(self, session: str, turn: str) -> None:
+        """Raise the locked tier one step after a provider failure, capped at STANDARD."""
+        key = (session, turn)
+        with self._mutex:
+            current = self._locks.get(key, Tier.LIGHT)
+            self._locks[key] = _NEXT_TIER[current]
+            if self._locks[key] is not current:
+                logger.info(
+                    "AUTO escalated tier {} -> {}", current.name, self._locks[key].name
+                )
+            self._locks.move_to_end(key)
+            while len(self._locks) > _MAX_LOCKS:
+                self._locks.popitem(last=False)
+
 
 _RANK = {Tier.LIGHT: 0, Tier.STANDARD: 1, Tier.HEAVY: 2}
+# Escalation is capped at STANDARD: HEAVY is only chosen by the classifier.
+_NEXT_TIER = {
+    Tier.LIGHT: Tier.STANDARD,
+    Tier.STANDARD: Tier.STANDARD,
+    Tier.HEAVY: Tier.HEAVY,
+}
