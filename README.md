@@ -394,6 +394,8 @@ Each variable is a comma-separated, ordered list of `provider/model` refs (first
 
 If a turn's latest tool results fail `AUTO_ESCALATE_ERROR_STREAK` times in a row (default `3`), the turn moves up one tier (capped at `STANDARD`). Each escalation is logged with its reason.
 
+A provider failure (429 or 5xx) or a context-overflow error (400 "prompt is too long") escalates the next request in the same turn. Malformed tool JSON, empty responses, and mid-stream errors do not escalate yet.
+
 <a id="integrations"></a>
 <a id="connect-your-client"></a>
 

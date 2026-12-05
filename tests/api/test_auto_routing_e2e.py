@@ -6,6 +6,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from free_claude_code.config.settings import Settings
+from free_claude_code.providers.canonical_failures import (
+    context_window_exceeded_provider_failure,
+)
 from tests.api.model_fallback_support import (
     ControlledFallbackProvider,
     fallback_client,
@@ -13,6 +16,7 @@ from tests.api.model_fallback_support import (
 
 LIGHT_REF = "nvidia_nim/light-model"
 HEAVY_REF = "groq/heavy-model"
+STANDARD_REF = "open_router/standard-model"
 TOOLS = [{"name": "Bash", "description": "run", "input_schema": {"type": "object"}}]
 
 
@@ -128,3 +132,41 @@ def test_auto_model_is_listed_only_when_routing_enabled() -> None:
 
     assert "auto" in enabled_ids
     assert "auto" not in disabled_ids
+
+
+def test_context_overflow_escalates_next_request_in_same_turn() -> None:
+    light = ControlledFallbackProvider(
+        failure=context_window_exceeded_provider_failure()
+    )
+    standard = ControlledFallbackProvider(text="ok")
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        auto_light_models=LIGHT_REF,
+        auto_standard_models=STANDARD_REF,
+        auto_heavy_models=HEAVY_REF,
+    )
+    with fallback_client(
+        light,
+        ControlledFallbackProvider(text="ok"),
+        settings=settings,
+        extra_providers={"open_router": standard},
+    ) as client:
+        first = _payload("e2e-overflow", [_user("tolong perbaiki typo di README")])
+        first.pop("tools")
+        overflow = client.post("/v1/messages", json=first)
+        continuation = _payload(
+            "e2e-overflow",
+            [
+                _user("tolong perbaiki typo di README"),
+                _tool_use(),
+                _tool_result(),
+            ],
+        )
+        retried = client.post("/v1/messages", json=continuation)
+
+    assert overflow.status_code == 400
+    assert "prompt is too long" in overflow.text
+    assert retried.status_code == 200, retried.text
+    assert light.stream_models == ["light-model"]
+    assert standard.stream_models == ["standard-model"]

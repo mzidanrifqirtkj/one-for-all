@@ -187,6 +187,24 @@ def _is_provider_failure(response: object) -> bool:
     return isinstance(status, int) and (status == 429 or status >= 500)
 
 
+def _is_context_overflow(response: object) -> bool:
+    """Detect the Anthropic wire error for input larger than the model window."""
+    body = getattr(response, "body", None)
+    if getattr(response, "status_code", None) != 400 or not isinstance(body, bytes):
+        return False
+    try:
+        payload: object = json.loads(body)
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    error: object = payload.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    return isinstance(message, str) and message.lstrip().lower().startswith(
+        "prompt is too long"
+    )
+
+
 async def _create_messages_response(
     services: ApiServices,
     request_data: MessagesRequest | JsonObject,
@@ -263,6 +281,8 @@ async def _create_messages_response(
             response = await handler.create(request_data, request_id=request_id)
         if auto_session is not None and _is_provider_failure(response):
             TIER_LOCK.escalate(auto_session, auto_turn, "provider_failure")
+        elif auto_session is not None and _is_context_overflow(response):
+            TIER_LOCK.escalate(auto_session, auto_turn, "context_window_exceeded")
     except ApplicationError as exc:
         if lease is not None:
             await lease.release()
