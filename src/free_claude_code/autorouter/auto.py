@@ -7,7 +7,7 @@ from loguru import logger
 
 from free_claude_code.application.errors import InvalidRequestError
 
-from .classify import Tier, classify
+from .classify import Tier, build_context, classify
 from .tiers import AUTO_MODEL, TierModels
 from .turn import (
     TierLock,
@@ -49,6 +49,12 @@ def select_auto_model(
         return ref
 
     text = current_turn_text(messages) or ""
+    decision = classify(
+        build_context(text, message_count=len(messages), has_tools=has_tools)
+    )
+    session = session_key(raw.get("metadata"), raw.get("system"))
+    turn = turn_key(messages)
+    locked_tier = lock.decide(session, turn, decision.tier)
     result = classify(text, has_tools=has_tools)
     session, turn = auto_keys(raw)
     # No session_id: decide per request, no lock (avoids sharing a lock across sessions).
@@ -59,11 +65,11 @@ def select_auto_model(
     chosen_tier, ref = _required(pick)
     logger.info(
         "AUTO decision: proposed={} locked={} served={} model={} signals={} turn={}",
-        result.tier.value,
+        decision.tier.value,
         locked_tier.value,
         chosen_tier.value,
         ref,
-        ",".join(result.signals) or "none",
+        ",".join(decision.reasons),
         turn,
     )
     return ref
