@@ -1,6 +1,6 @@
 """Resolve the ``auto`` virtual model to a concrete ``provider/model`` ref."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from loguru import logger
@@ -36,6 +36,7 @@ def select_auto_model(
     models: TierModels,
     lock: TierLock = TIER_LOCK,
     error_streak_limit: int | None = None,
+    accepts: Callable[[str], bool] | None = None,
 ) -> str:
     """Pick the model ref for this request. Logs decisions, never text."""
     messages = raw.get("messages")
@@ -45,8 +46,7 @@ def select_auto_model(
     has_tools = bool(tools)
 
     if is_title_request(messages, has_tools=has_tools):
-        pick = models.pick(Tier.LIGHT)
-        chosen_tier, ref = _required(pick)
+        chosen_tier, ref = _choose(models.candidates(Tier.LIGHT), accepts)
         logger.debug("AUTO title request -> tier={} model={}", chosen_tier, ref)
         return ref
 
@@ -66,8 +66,7 @@ def select_auto_model(
     ):
         lock.escalate(session, turn, "tool_error_streak")
         locked_tier = lock.decide(session, turn, locked_tier)
-    pick = models.pick(locked_tier)
-    chosen_tier, ref = _required(pick)
+    chosen_tier, ref = _choose(models.candidates(locked_tier), accepts)
     logger.info(
         "AUTO decision: proposed={} locked={} served={} model={} signals={} turn={}",
         decision.tier.value,
@@ -80,9 +79,20 @@ def select_auto_model(
     return ref
 
 
-def _required(pick: tuple[Tier, str] | None) -> tuple[Tier, str]:
-    if pick is None:
+def _choose(
+    candidates: tuple[tuple[Tier, str], ...],
+    accepts: Callable[[str], bool] | None,
+) -> tuple[Tier, str]:
+    """First candidate the request fits. If none fit, send the first and let the provider fail."""
+    if not candidates:
         raise InvalidRequestError(
             "model 'auto' is selected but no AUTO_*_MODELS are configured."
         )
-    return pick
+    if accepts is None:
+        return candidates[0]
+    for tier, ref in candidates:
+        if accepts(ref):
+            return tier, ref
+        logger.info("AUTO skip model={} reason=capability", ref)
+    logger.warning("AUTO no capable model; sending {}", candidates[0][1])
+    return candidates[0]

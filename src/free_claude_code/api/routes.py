@@ -18,6 +18,7 @@ from free_claude_code.autorouter.auto import (
     is_auto_model,
     select_auto_model,
 )
+from free_claude_code.autorouter.capability import make_accepts, request_needs
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
@@ -230,6 +231,7 @@ async def _create_messages_response(
                     raw,
                     _auto_tier_models(lease.settings),
                     error_streak_limit=lease.settings.auto_escalate_error_streak,
+                    accepts=make_accepts(request_needs(raw), lease.model_info),
                 ),
             }
             request_data = raw

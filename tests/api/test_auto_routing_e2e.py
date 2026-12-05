@@ -1,14 +1,22 @@
 """End-to-end checks for the ``auto`` virtual model against fake providers."""
 
 import json
+from contextlib import AbstractContextManager
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from free_claude_code.application.model_metadata import ProviderModelInfo
 from free_claude_code.config.settings import Settings
+from free_claude_code.core.anthropic import MessagesRequest
+from free_claude_code.core.anthropic.models import ContentBlockToolUse
+from free_claude_code.core.model_capabilities import ModelInputModality
+from free_claude_code.core.reasoning import ReasoningCapability
 from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
 )
+from free_claude_code.runtime.provider_manager import ProviderGenerationLease
 from tests.api.model_fallback_support import (
     ControlledFallbackProvider,
     fallback_client,
@@ -170,3 +178,139 @@ def test_context_overflow_escalates_next_request_in_same_turn() -> None:
     assert retried.status_code == 200, retried.text
     assert light.stream_models == ["light-model"]
     assert standard.stream_models == ["standard-model"]
+
+
+TEXT_ONLY_REF = "nvidia_nim/text-model"
+VISION_REF = "groq/vision-model"
+CANDIDATES = f"{TEXT_ONLY_REF},{VISION_REF}"
+IMAGE_BLOCK = {
+    "type": "image",
+    "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"},
+}
+
+
+def _info(
+    model_id: str,
+    *,
+    images: bool,
+    context_window: int | None,
+) -> ProviderModelInfo:
+    modalities = {ModelInputModality.TEXT}
+    if images:
+        modalities.add(ModelInputModality.IMAGE)
+    return ProviderModelInfo(
+        model_id=model_id,
+        supports_thinking=None,
+        input_modalities=frozenset(modalities),
+        context_window_tokens=context_window,
+        max_output_tokens=None,
+        reasoning_capability=ReasoningCapability.UNKNOWN,
+    )
+
+
+def _metadata_patch(
+    infos: dict[str, ProviderModelInfo],
+) -> AbstractContextManager[object]:
+    def model_info(
+        _lease: ProviderGenerationLease, provider_id: str, model_id: str
+    ) -> ProviderModelInfo | None:
+        return infos.get(f"{provider_id}/{model_id}")
+
+    return patch.object(ProviderGenerationLease, "model_info", model_info)
+
+
+def test_image_request_skips_text_only_model_in_tier() -> None:
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        auto_light_models=CANDIDATES,
+        auto_standard_models=CANDIDATES,
+        auto_heavy_models=CANDIDATES,
+    )
+    text_only = ControlledFallbackProvider(text="ok")
+    vision = ControlledFallbackProvider(text="ok")
+    infos = {
+        TEXT_ONLY_REF: _info("text-model", images=False, context_window=None),
+        VISION_REF: _info("vision-model", images=True, context_window=None),
+    }
+    message = {
+        "role": "user",
+        "content": [
+            IMAGE_BLOCK,
+            {"type": "text", "text": "tolong jelaskan gambar ini"},
+        ],
+    }
+    with (
+        _metadata_patch(infos),
+        fallback_client(
+            text_only,
+            ControlledFallbackProvider(text="ok"),
+            settings=settings,
+            extra_providers={"groq": vision},
+        ) as client,
+    ):
+        response = client.post("/v1/messages", json=_payload("e2e-image", [message]))
+
+    assert response.status_code == 200, response.text
+    assert text_only.stream_models == []
+    assert vision.stream_models == ["vision-model"]
+
+
+def test_mid_session_switch_light_to_heavy_replays_tool_use_history() -> None:
+    light, heavy = _providers()
+    with fallback_client(light, heavy, settings=_settings(enabled=True)) as client:
+        client.post(
+            "/v1/messages",
+            json=_payload("e2e-switch", [_user("tolong perbaiki typo di README")]),
+        )
+        history = [
+            _user("tolong perbaiki typo di README"),
+            _tool_use(),
+            _tool_result(),
+            _user("debug a race condition that shows up in the worker queue"),
+        ]
+        response = client.post("/v1/messages", json=_payload("e2e-switch", history))
+
+    assert response.status_code == 200, response.text
+    assert light.stream_models == ["light-model"]
+    assert heavy.stream_models == ["heavy-model"]
+    first = heavy.requests[0]
+    assert isinstance(first, MessagesRequest)
+    assistant_turn = first.messages[1].content
+    assert isinstance(assistant_turn, list)
+    tool_use = assistant_turn[0]
+    assert isinstance(tool_use, ContentBlockToolUse)
+    assert tool_use.id == "t1"
+
+
+def test_oversized_request_skips_small_context_model() -> None:
+    small = ControlledFallbackProvider(text="ok")
+    large = ControlledFallbackProvider(text="ok")
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        auto_light_models=CANDIDATES,
+        auto_standard_models=CANDIDATES,
+        auto_heavy_models=CANDIDATES,
+    )
+    infos = {
+        TEXT_ONLY_REF: _info("text-model", images=False, context_window=100),
+        VISION_REF: _info("vision-model", images=False, context_window=1_000_000),
+    }
+    long_text = "tolong perbaiki typo di README " + "x" * 4000
+    with (
+        _metadata_patch(infos),
+        fallback_client(
+            small,
+            ControlledFallbackProvider(text="ok"),
+            settings=settings,
+            extra_providers={"groq": large},
+        ) as client,
+    ):
+        response = client.post(
+            "/v1/messages", json=_payload("e2e-big", [_user(long_text)])
+        )
+
+    assert response.status_code == 200, response.text
+    assert small.stream_models == []
+    assert large.stream_models == ["vision-model"]

@@ -99,6 +99,17 @@ Escalation is a separate step: `TierLock.escalate(session, turn)` after a 429 or
 - **Never moves down** within a turn. The next turn starts fresh.
 - **Deferred:** "stay elevated for K turns" option.
 
+## Cross-model compatibility
+
+- **Already handled (not changed):** thinking and signature replay (`core/anthropic/conversion.py`, `core/history_replay.py`) and `cache_control` passthrough (`core/anthropic/models.py`).
+- **Capability skip (new):** `autorouter/capability.py` filters each tier's candidates before dispatch.
+  - Images in the request skip models whose `input_modalities` lack `IMAGE`.
+  - Estimated input tokens (chars/4) skip models whose `context_window_tokens` is too small.
+  - Models with no reported metadata count as capable.
+  - Skips are logged as `AUTO skip ... reason=capability`. Skips do not trigger escalation.
+  - If no candidate fits, the first candidate is used and the provider returns its own error.
+- **Not done:** history sanitizing. Existing replay logic covers the known cases.
+
 ## Open questions (default assumed)
 
 1. Should `auto` appear in `/v1/models` by default? Decided: no, only when `AUTO_ROUTING_ENABLED=true`.
