@@ -38,10 +38,15 @@ class TierModels:
             tier, self.heavy
         )
 
+    def candidates(self, tier: Tier) -> tuple[tuple[Tier, str], ...]:
+        """Every configured model in try order: ``tier`` first, then fallback tiers."""
+        return tuple(
+            (candidate, model)
+            for candidate in _FALLBACK_ORDER[tier]
+            for model in self.for_tier(candidate)
+        )
+
     def pick(self, tier: Tier) -> tuple[Tier, str] | None:
         """First configured primary model at or above ``tier``, else below it."""
-        for candidate in _FALLBACK_ORDER[tier]:
-            models = self.for_tier(candidate)
-            if models:
-                return candidate, models[0]
-        return None
+        found = self.candidates(tier)
+        return found[0] if found else None
