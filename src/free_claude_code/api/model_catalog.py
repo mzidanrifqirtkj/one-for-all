@@ -12,6 +12,7 @@ from free_claude_code.application.model_catalog import (
 )
 from free_claude_code.application.ports import ModelCatalogPort
 from free_claude_code.application.routing import supports_native_messages
+from free_claude_code.autorouter.tiers import AUTO_MODEL
 from free_claude_code.config.constants import ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.gateway_model_ids import (
@@ -138,9 +139,20 @@ def build_models_list_response(
     """Return the application model inventory in the requested client view."""
     catalog = read_model_catalog(runtime, settings)
     if view in {ModelCatalogView.CLAUDE, ModelCatalogView.CLAUDE_DESKTOP}:
-        return _build_claude_models_response(
+        response = _build_claude_models_response(
             catalog, desktop=view is ModelCatalogView.CLAUDE_DESKTOP
         )
+        if settings.auto_routing_enabled:
+            response.data.insert(
+                0,
+                ModelResponse(
+                    id=AUTO_MODEL,
+                    display_name="Auto",
+                    created_at=DISCOVERED_MODEL_CREATED_AT,
+                ),
+            )
+            response.first_id = response.data[0].id
+        return response
     return _build_direct_models_response(catalog, view=view)
 
 

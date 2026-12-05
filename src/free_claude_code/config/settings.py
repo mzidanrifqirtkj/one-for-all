@@ -438,6 +438,9 @@ class Settings(BaseModel):
     )
 
     # Tier pools for the `auto` virtual model (comma-separated provider/model refs).
+    auto_routing_enabled: bool = Field(
+        default=False, validation_alias="AUTO_ROUTING_ENABLED"
+    )
     auto_light_models: OptionalNonEmptyString = Field(
         default=None, validation_alias="AUTO_LIGHT_MODELS"
     )

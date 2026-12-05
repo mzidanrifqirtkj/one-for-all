@@ -73,6 +73,9 @@ ROUTING_FIELDS = (
     "model_fallbacks",
     "auto_light_models",
     "auto_standard_models",
+    "auto_routing_enabled",
+    "auto_light_models",
+    "auto_standard_models",
     "auto_heavy_models",
 )
 REASONING_FIELDS = (
