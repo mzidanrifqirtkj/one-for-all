@@ -12,6 +12,8 @@ from pydantic import ValidationError
 from free_claude_code.application.errors import ApplicationError, InvalidRequestError
 from free_claude_code.application.ports import ProviderResolver, RequestRuntimeLease
 from free_claude_code.application.routing import ModelRouter, supports_native_messages
+from free_claude_code.autorouter.auto import is_auto_model, select_auto_model
+from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import (
@@ -167,6 +169,14 @@ async def probe_chat(_auth=Depends(require_proxy_auth)):
     return _probe_response("POST, HEAD, OPTIONS")
 
 
+def _auto_tier_models(settings: Settings) -> TierModels:
+    return TierModels(
+        light=parse_tier_models(settings.auto_light_models),
+        standard=parse_tier_models(settings.auto_standard_models),
+        heavy=parse_tier_models(settings.auto_heavy_models),
+    )
+
+
 async def _create_messages_response(
     services: ApiServices,
     request_data: MessagesRequest | JsonObject,
@@ -177,12 +187,18 @@ async def _create_messages_response(
     lease: RequestRuntimeLease | None = None
     try:
         lease = await services.requests.acquire()
-        router = ModelRouter(lease.settings)
         raw = (
             request_data.model_dump(mode="json", exclude_unset=True)
             if isinstance(request_data, MessagesRequest)
             else request_data
         )
+        if is_auto_model(raw.get("model")):
+            raw = {
+                **raw,
+                "model": select_auto_model(raw, _auto_tier_models(lease.settings)),
+            }
+            request_data = raw
+        router = ModelRouter(lease.settings)
         model = raw.get("model")
         resolved = (
             router.resolve(model) if isinstance(model, str) and model.strip() else None

@@ -1,0 +1,69 @@
+"""Resolve the ``auto`` virtual model to a concrete ``provider/model`` ref."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from loguru import logger
+
+from free_claude_code.application.errors import InvalidRequestError
+
+from .classify import Tier, classify
+from .tiers import AUTO_MODEL, TierModels
+from .turn import (
+    TierLock,
+    current_turn_text,
+    is_title_request,
+    session_key,
+    turn_key,
+)
+
+TIER_LOCK = TierLock()
+
+
+def is_auto_model(model: object) -> bool:
+    return isinstance(model, str) and model.strip() == AUTO_MODEL
+
+
+def select_auto_model(
+    raw: Mapping[str, Any],
+    models: TierModels,
+    lock: TierLock = TIER_LOCK,
+) -> str:
+    """Pick the model ref for this request. Logs decisions, never text."""
+    messages = raw.get("messages")
+    if not isinstance(messages, list):
+        raise InvalidRequestError("auto model requires a messages list.")
+    tools = raw.get("tools")
+    has_tools = bool(tools)
+
+    if is_title_request(messages, has_tools=has_tools):
+        pick = models.pick(Tier.LIGHT)
+        chosen_tier, ref = _required(pick)
+        logger.debug("AUTO title request -> tier={} model={}", chosen_tier, ref)
+        return ref
+
+    text = current_turn_text(messages) or ""
+    result = classify(text, has_tools=has_tools)
+    session = session_key(raw.get("metadata"), raw.get("system"))
+    turn = turn_key(messages)
+    locked_tier = lock.decide(session, turn, result.tier)
+    pick = models.pick(locked_tier)
+    chosen_tier, ref = _required(pick)
+    logger.info(
+        "AUTO decision: proposed={} locked={} served={} model={} signals={} turn={}",
+        result.tier.value,
+        locked_tier.value,
+        chosen_tier.value,
+        ref,
+        ",".join(result.signals) or "none",
+        turn,
+    )
+    return ref
+
+
+def _required(pick: tuple[Tier, str] | None) -> tuple[Tier, str]:
+    if pick is None:
+        raise InvalidRequestError(
+            "model 'auto' is selected but no AUTO_*_MODELS are configured."
+        )
+    return pick

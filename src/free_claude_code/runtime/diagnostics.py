@@ -71,6 +71,9 @@ ROUTING_FIELDS = (
     "model_sonnet",
     "model_haiku",
     "model_fallbacks",
+    "auto_light_models",
+    "auto_standard_models",
+    "auto_heavy_models",
 )
 REASONING_FIELDS = (
     "reasoning_policy",
