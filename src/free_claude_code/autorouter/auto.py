@@ -8,7 +8,8 @@ from loguru import logger
 
 from free_claude_code.application.errors import InvalidRequestError
 
-from .classify import Tier, build_context, classify
+from .classify import Decision, Tier, build_context, classify
+from .llm import LlmClassifier
 from .privacy import PrivacyPolicy, apply_privacy
 from .tiers import AUTO_MODEL, TierModels
 from .turn import (
@@ -21,6 +22,8 @@ from .turn import (
 )
 
 TIER_LOCK = TierLock()
+
+_RANK = {Tier.LIGHT: 0, Tier.STANDARD: 1, Tier.HEAVY: 2}
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +40,7 @@ class AutoDecision:
     reasons: tuple[str, ...]
     secondary: bool
     escalations: tuple[str, ...] = ()
+    classifier_ms: int = 0
 
 
 def is_auto_model(model: object) -> bool:
@@ -66,27 +70,113 @@ def route_auto(
     session, turn = auto_keys(raw)
 
     if is_title_request(messages, has_tools=has_tools):
-        candidates, privacy_reasons = apply_privacy(
-            models.candidates(Tier.LIGHT), raw, privacy
-        )
-        served, ref = _choose(candidates, accepts)
-        logger.debug("AUTO title request -> tier={} model={}", served, ref)
-        return AutoDecision(
-            model=ref,
-            session=session,
-            turn=turn,
-            proposed=Tier.LIGHT,
-            locked=Tier.LIGHT,
-            served=served,
-            confidence=1.0,
-            reasons=("title_request", *privacy_reasons),
-            secondary=ref != candidates[0][1],
-        )
+        return _title_decision(raw, models, session, turn, accepts, privacy)
 
     text = current_turn_text(messages) or ""
-    decision = classify(
+    heuristic = classify(
         build_context(text, message_count=len(messages), has_tools=has_tools)
     )
+    return _resolve(
+        raw,
+        messages,
+        models,
+        heuristic,
+        session,
+        turn,
+        lock,
+        error_streak_limit,
+        accepts,
+        privacy,
+    )
+
+
+async def route_auto_async(
+    raw: Mapping[str, Any],
+    models: TierModels,
+    lock: TierLock = TIER_LOCK,
+    error_streak_limit: int | None = None,
+    accepts: Callable[[str], bool] | None = None,
+    privacy: PrivacyPolicy | None = None,
+    classifier: LlmClassifier | None = None,
+) -> AutoDecision:
+    """``route_auto`` plus an optional second opinion for ambiguous prompts."""
+    messages = raw.get("messages")
+    if not isinstance(messages, list):
+        raise InvalidRequestError("auto model requires a messages list.")
+    session, turn = auto_keys(raw)
+    if is_title_request(messages, has_tools=bool(raw.get("tools"))):
+        return _title_decision(raw, models, session, turn, accepts, privacy)
+    text = current_turn_text(messages) or ""
+    heuristic = classify(
+        build_context(
+            text, message_count=len(messages), has_tools=bool(raw.get("tools"))
+        )
+    )
+    decision, classifier_ms = heuristic, 0
+    if classifier is not None and heuristic.needs_second_opinion:
+        verdict = await classifier.classify(text)
+        classifier_ms = classifier.last_latency_ms
+        if verdict is not None and _RANK[verdict] > _RANK[heuristic.tier]:
+            decision = Decision(
+                tier=verdict,
+                confidence=heuristic.confidence,
+                reasons=(*heuristic.reasons, "llm_classifier"),
+                needs_second_opinion=False,
+            )
+    return _resolve(
+        raw,
+        messages,
+        models,
+        decision,
+        session,
+        turn,
+        lock,
+        error_streak_limit,
+        accepts,
+        privacy,
+        classifier_ms,
+    )
+
+
+def _title_decision(
+    raw: Mapping[str, Any],
+    models: TierModels,
+    session: str | None,
+    turn: str,
+    accepts: Callable[[str], bool] | None,
+    privacy: PrivacyPolicy | None,
+) -> AutoDecision:
+    candidates, privacy_reasons = apply_privacy(
+        models.candidates(Tier.LIGHT), raw, privacy
+    )
+    served, ref = _choose(candidates, accepts)
+    logger.debug("AUTO title request -> tier={} model={}", served, ref)
+    return AutoDecision(
+        model=ref,
+        session=session,
+        turn=turn,
+        proposed=Tier.LIGHT,
+        locked=Tier.LIGHT,
+        served=served,
+        confidence=1.0,
+        reasons=("title_request", *privacy_reasons),
+        secondary=ref != candidates[0][1],
+    )
+
+
+def _resolve(
+    raw: Mapping[str, Any],
+    messages: list[object],
+    models: TierModels,
+    decision: Decision,
+    session: str | None,
+    turn: str,
+    lock: TierLock,
+    error_streak_limit: int | None,
+    accepts: Callable[[str], bool] | None,
+    privacy: PrivacyPolicy | None,
+    classifier_ms: int = 0,
+) -> AutoDecision:
     # No session_id: decide per request, no lock (avoids sharing a lock across sessions).
     locked_tier = (
         decision.tier if session is None else lock.decide(session, turn, decision.tier)
@@ -124,6 +214,7 @@ def route_auto(
         reasons=(*decision.reasons, *privacy_reasons),
         secondary=ref != candidates[0][1],
         escalations=escalations,
+        classifier_ms=classifier_ms,
     )
 
 

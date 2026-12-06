@@ -469,6 +469,22 @@ class Settings(BaseModel):
     auto_secret_action: Literal["block", "warn"] = Field(
         default="block", validation_alias="AUTO_SECRET_ACTION"
     )
+    # Optional small-LLM second opinion for low-confidence heuristic results.
+    auto_llm_classifier_enabled: bool = Field(
+        default=False, validation_alias="AUTO_LLM_CLASSIFIER_ENABLED"
+    )
+    auto_llm_classifier_model: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_LLM_CLASSIFIER_MODEL"
+    )
+    auto_llm_classifier_max_chars: int = Field(
+        default=2000, ge=1, validation_alias="AUTO_LLM_CLASSIFIER_MAX_CHARS"
+    )
+    auto_llm_classifier_timeout_ms: int = Field(
+        default=2000, ge=1, validation_alias="AUTO_LLM_CLASSIFIER_TIMEOUT_MS"
+    )
+    auto_llm_classifier_cache_size: int = Field(
+        default=256, ge=1, validation_alias="AUTO_LLM_CLASSIFIER_CACHE_SIZE"
+    )
 
     # ==================== Per-Provider Proxy ====================
     openai_proxy: OptionalNonEmptyString = Field(

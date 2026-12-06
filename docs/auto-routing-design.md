@@ -44,6 +44,17 @@ Companion docs: [design/auto-routing-spike.md](./design/auto-routing-spike.md) h
 - Settings: `AUTO_NO_TRAIN_MODELS` (allow-list), `AUTO_SENSITIVE_MODE` (only allow-listed models are eligible), `AUTO_SECRET_ACTION` (`block` default, or `warn`).
 - Assumption: `data_policy` is an allow-list, not per-model `unknown`/`may_train` metadata. Anything not listed is ineligible when the guard fires.
 
+## 5b. Optional LLM second opinion
+
+- Code: [llm.py](../src/free_claude_code/autorouter/llm.py). Pure logic plus an injected `ask(system, prompt) -> str`; the provider call itself is built in `routes.py`, so the module stays provider-agnostic and mockable.
+- Only consulted when `Decision.needs_second_opinion` is true (the no-clear-signal case). A confident heuristic verdict never pays for a classifier call.
+- Raise-only: a verdict can move the tier up, never down. Under-routing is the expensive failure, so the heuristic floor stands.
+- Bounded: normalized prompt truncated to `AUTO_LLM_CLASSIFIER_MAX_CHARS`, hard `AUTO_LLM_CLASSIFIER_TIMEOUT_MS` timeout, LRU cache (`AUTO_LLM_CLASSIFIER_CACHE_SIZE`) keyed by `sha256` of the normalized prompt.
+- Failure policy: timeout, exception, unparsable JSON, or an unknown tier all return `None`, and the caller keeps the heuristic tier. The classifier never raises into the request path.
+- Privacy: the same guard as the router runs before dispatch. Sensitive mode, or a detected secret, blocks the call unless the classifier model is in `AUTO_NO_TRAIN_MODELS`.
+- Latency lands in the decision log as `classifier_ms`.
+- Assumption: title requests stay LIGHT and never reach the classifier.
+
 ## 6. Hook point and files
 
 Smallest hook: in `_create_messages_response` in [routes.py](../src/free_claude_code/api/routes.py), before the request is built. There we:

@@ -33,6 +33,7 @@ class DecisionRecord:
     escalations: tuple[str, ...]
     input_tokens: int
     latency_ms: int
+    classifier_ms: int = 0
 
 
 def log_path() -> Path:
@@ -52,6 +53,7 @@ def record_auto_decision(
     *,
     latency_ms: int,
     escalation: str | None = None,
+    classifier_ms: int = 0,
 ) -> None:
     """Persist one decision. Logging failures never fail the request."""
     session = (
@@ -74,6 +76,7 @@ def record_auto_decision(
         escalations=escalations,
         input_tokens=request_needs(raw).input_tokens,
         latency_ms=latency_ms,
+        classifier_ms=classifier_ms,
     )
     try:
         append_record(record)
