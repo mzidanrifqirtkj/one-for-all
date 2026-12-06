@@ -396,6 +396,14 @@ If a turn's latest tool results fail `AUTO_ESCALATE_ERROR_STREAK` times in a row
 
 A provider failure (429 or 5xx) or a context-overflow error (400 "prompt is too long") escalates the next request in the same turn. Malformed tool JSON, empty responses, and mid-stream errors do not escalate yet.
 
+Each routing decision is appended to `~/.fcc/routing/decisions.jsonl` (no prompt or response text). Summarize it with:
+
+```bash
+AUTO_ROUTING_PRICES='{"light":0,"standard":0.5,"heavy":3}' fcc-routing stats --since 7d
+```
+
+`AUTO_ROUTING_PRICES` is $ per 1M input tokens per tier (missing tier = 0). The report compares estimated cost with an always-HEAVY baseline. Output tokens are not included.
+
 <a id="integrations"></a>
 <a id="connect-your-client"></a>
 

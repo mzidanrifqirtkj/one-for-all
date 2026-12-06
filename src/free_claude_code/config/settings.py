@@ -453,6 +453,10 @@ class Settings(BaseModel):
     auto_escalate_error_streak: int = Field(
         default=3, ge=1, validation_alias="AUTO_ESCALATE_ERROR_STREAK"
     )
+    # JSON object of $ per 1M input tokens per tier, e.g. {"light":0,"heavy":3}.
+    auto_routing_prices: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_ROUTING_PRICES"
+    )
 
     # ==================== Per-Provider Proxy ====================
     openai_proxy: OptionalNonEmptyString = Field(
