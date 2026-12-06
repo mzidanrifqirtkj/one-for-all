@@ -404,6 +404,16 @@ AUTO_ROUTING_PRICES='{"light":0,"standard":0.5,"heavy":3}' fcc-routing stats --s
 
 `AUTO_ROUTING_PRICES` is $ per 1M input tokens per tier (missing tier = 0). The report compares estimated cost with an always-HEAVY baseline. Output tokens are not included.
 
+Privacy guard (for free models that may train on prompts):
+
+```dotenv
+AUTO_NO_TRAIN_MODELS=openrouter/<no-train-model>   # models that do not train on data
+AUTO_SENSITIVE_MODE=false                          # true: only AUTO_NO_TRAIN_MODELS are eligible
+AUTO_SECRET_ACTION=block                           # block | warn, used when a secret is found
+```
+
+When the outbound messages or system prompt contain a private key, a `.env`-style secret, or a known API token prefix, models not in `AUTO_NO_TRAIN_MODELS` are skipped. If none is eligible, the request is blocked (`block`) or sent to the first candidate with a warning (`warn`). Logs record only reason codes such as `privacy:env_secret`, never the matched text.
+
 <a id="integrations"></a>
 <a id="connect-your-client"></a>
 

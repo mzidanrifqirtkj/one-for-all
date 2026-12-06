@@ -22,6 +22,7 @@ from free_claude_code.autorouter.auto import (
 )
 from free_claude_code.autorouter.capability import make_accepts, request_needs
 from free_claude_code.autorouter.decision_log import record_auto_decision
+from free_claude_code.autorouter.privacy import PrivacyPolicy
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
@@ -186,6 +187,14 @@ def _auto_tier_models(settings: Settings) -> TierModels:
     )
 
 
+def _auto_privacy(settings: Settings) -> PrivacyPolicy:
+    return PrivacyPolicy(
+        no_train=frozenset(parse_tier_models(settings.auto_no_train_models)),
+        sensitive_mode=settings.auto_sensitive_mode,
+        block_on_secret=settings.auto_secret_action == "block",
+    )
+
+
 def _is_provider_failure(response: object) -> bool:
     status = getattr(response, "status_code", None)
     return isinstance(status, int) and (status == 429 or status >= 500)
@@ -236,6 +245,7 @@ async def _create_messages_response(
                 _auto_tier_models(lease.settings),
                 error_streak_limit=lease.settings.auto_escalate_error_streak,
                 accepts=make_accepts(request_needs(raw), lease.model_info),
+                privacy=_auto_privacy(lease.settings),
             )
             raw = {**raw, "model": auto_decision.model}
             request_data = raw

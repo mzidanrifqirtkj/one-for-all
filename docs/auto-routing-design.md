@@ -37,6 +37,13 @@ Companion docs: [design/auto-routing-spike.md](./design/auto-routing-spike.md) h
 - Values are parsed and validated by `parse_tier_models` in [tiers.py](../src/free_claude_code/autorouter/tiers.py).
 - Env vars are the MVP. The Admin UI can read the same fields later. No model names are hardcoded.
 
+## 5a. Privacy guard
+
+- Code: [privacy.py](../src/free_claude_code/autorouter/privacy.py). Applied in `route_auto` after the tier's candidates are built and before `_choose`.
+- Detector: regexes for PEM private keys, `UPPER_KEY=value` lines where the key contains KEY/SECRET/TOKEN/PASSWORD/PASSWD and the value is 8+ chars, and token prefixes (`sk-`, `sk-ant-`, `gh[pousr]_`, `github_pat_`, `AKIA`, `xox[bp]-`, `AIza`). Only `messages` and `system` are scanned.
+- Settings: `AUTO_NO_TRAIN_MODELS` (allow-list), `AUTO_SENSITIVE_MODE` (only allow-listed models are eligible), `AUTO_SECRET_ACTION` (`block` default, or `warn`).
+- Assumption: `data_policy` is an allow-list, not per-model `unknown`/`may_train` metadata. Anything not listed is ineligible when the guard fires.
+
 ## 6. Hook point and files
 
 Smallest hook: in `_create_messages_response` in [routes.py](../src/free_claude_code/api/routes.py), before the request is built. There we:

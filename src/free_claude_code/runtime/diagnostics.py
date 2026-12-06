@@ -74,11 +74,12 @@ ROUTING_FIELDS = (
     "auto_light_models",
     "auto_standard_models",
     "auto_routing_enabled",
-    "auto_light_models",
-    "auto_standard_models",
     "auto_heavy_models",
     "auto_escalate_error_streak",
     "auto_routing_prices",
+    "auto_no_train_models",
+    "auto_sensitive_mode",
+    "auto_secret_action",
 )
 REASONING_FIELDS = (
     "reasoning_policy",

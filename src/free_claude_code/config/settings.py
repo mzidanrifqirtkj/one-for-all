@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -456,6 +456,18 @@ class Settings(BaseModel):
     # JSON object of $ per 1M input tokens per tier, e.g. {"light":0,"heavy":3}.
     auto_routing_prices: OptionalNonEmptyString = Field(
         default=None, validation_alias="AUTO_ROUTING_PRICES"
+    )
+    # Model refs whose provider does not train on prompts. Anything else is "unknown".
+    auto_no_train_models: OptionalNonEmptyString = Field(
+        default=None, validation_alias="AUTO_NO_TRAIN_MODELS"
+    )
+    # Only auto_no_train_models are eligible for every auto request.
+    auto_sensitive_mode: bool = Field(
+        default=False, validation_alias="AUTO_SENSITIVE_MODE"
+    )
+    # Action when a secret is found and no no_train model is available.
+    auto_secret_action: Literal["block", "warn"] = Field(
+        default="block", validation_alias="AUTO_SECRET_ACTION"
     )
 
     # ==================== Per-Provider Proxy ====================
