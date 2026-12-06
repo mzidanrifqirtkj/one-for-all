@@ -261,7 +261,7 @@ def fallback_client(
     fallback: ControlledFallbackProvider,
     *,
     settings: Settings | None = None,
-    extra_providers: Mapping[str, ControlledFallbackProvider] | None = None,
+    extra_providers: Mapping[str, object] | None = None,
 ) -> Generator[TestClient]:
     app = create_test_app(
         settings
@@ -276,7 +276,7 @@ def fallback_client(
         _api_key_number: int,
         *,
         lease: object,
-    ) -> ControlledFallbackProvider:
+    ) -> object:
         del lease
         return {"nvidia_nim": primary, "groq": fallback, **(extra_providers or {})}[
             provider_id

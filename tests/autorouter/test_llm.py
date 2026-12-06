@@ -219,3 +219,25 @@ async def test_classifier_never_lowers_the_heuristic_tier() -> None:
     decided = await route_auto_async(raw, models, TierLock(), classifier=classifier)
     assert decided.proposed is Tier.STANDARD
     assert decided.model == "p/standard"
+
+
+@pytest.mark.asyncio
+async def test_classifier_latency_reaches_the_decision() -> None:
+    async def ask(system: str, prompt: str) -> str:
+        await asyncio.sleep(0.01)
+        return '{"tier": "heavy"}'
+
+    classifier = LlmClassifier(ask=ask, model="provider/classifier")
+    models = TierModels(
+        light=("p/light",), standard=("p/standard",), heavy=("p/heavy",)
+    )
+    raw = {
+        "messages": [
+            {"role": "user", "content": "halo"},
+            {"role": "assistant", "content": "hai"},
+            {"role": "user", "content": "please update the widget"},
+        ],
+    }
+    decided = await route_auto_async(raw, models, TierLock(), classifier=classifier)
+    assert decided.proposed is Tier.HEAVY
+    assert decided.classifier_ms >= 10
