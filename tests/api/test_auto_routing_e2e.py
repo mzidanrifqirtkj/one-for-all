@@ -1,6 +1,7 @@
 """End-to-end checks for the ``auto`` virtual model against fake providers."""
 
 import json
+from collections.abc import AsyncIterator
 from contextlib import AbstractContextManager
 from typing import Any
 from unittest.mock import patch
@@ -8,11 +9,15 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
+from free_claude_code.application.ports import ProviderCall
 from free_claude_code.config.settings import Settings
 from free_claude_code.core.anthropic import MessagesRequest
 from free_claude_code.core.anthropic.models import ContentBlockToolUse
+from free_claude_code.core.chat_completions.request import ChatRequest
+from free_claude_code.core.chat_completions.response import ChatOutput
 from free_claude_code.core.model_capabilities import ModelInputModality
 from free_claude_code.core.reasoning import ReasoningCapability
+from free_claude_code.core.stream_output import StreamOutput
 from free_claude_code.providers.canonical_failures import (
     context_window_exceeded_provider_failure,
 )
@@ -20,11 +25,14 @@ from free_claude_code.runtime.provider_manager import ProviderGenerationLease
 from tests.api.model_fallback_support import (
     ControlledFallbackProvider,
     fallback_client,
+    text_stream,
 )
 
 LIGHT_REF = "nvidia_nim/light-model"
 HEAVY_REF = "groq/heavy-model"
 STANDARD_REF = "open_router/standard-model"
+CLASSIFIER_REF = "open_router/classifier-model"
+CLASSIFIER_PROVIDER = "open_router"
 TOOLS = [{"name": "Bash", "description": "run", "input_schema": {"type": "object"}}]
 
 
@@ -314,3 +322,74 @@ def test_oversized_request_skips_small_context_model() -> None:
     assert response.status_code == 200, response.text
     assert small.stream_models == []
     assert large.stream_models == ["vision-model"]
+
+
+class ChatProviderDouble:
+    """Provider that serves the Chat wire (classifier) and the Messages wire."""
+
+    def __init__(self, *, chat_text: str, messages_text: str = "ok") -> None:
+        self._chat_text = chat_text
+        self._messages_text = messages_text
+        self.chat_models: list[str] = []
+        self.messages_models: list[str] = []
+
+    async def stream_chat(
+        self, request: ChatRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        self.chat_models.append(request.model)
+        output = ChatOutput(call.response_model or request.model)
+        frames = (
+            *output.start(),
+            *output.text(self._chat_text),
+            *output.finish("stop"),
+        )
+        yield StreamOutput(frames)
+
+    async def stream_messages(
+        self, request: MessagesRequest, call: ProviderCall
+    ) -> AsyncIterator[StreamOutput]:
+        self.messages_models.append(request.model)
+        for chunk in text_stream(
+            self._messages_text, model=call.response_model or request.model
+        ):
+            yield StreamOutput((chunk,))
+
+
+def _ambiguous_payload(session: str) -> dict[str, Any]:
+    """Tool-less multi-message turn: ``needs_second_opinion`` is True."""
+    payload = _payload(
+        session,
+        [
+            _user("halo"),
+            {"role": "assistant", "content": "hai"},
+            _user("please update the widget"),
+        ],
+    )
+    payload.pop("tools")
+    return payload
+
+
+def test_classifier_second_opinion_locks_the_locked_tier_to_heavy() -> None:
+    light, heavy = _providers()
+    classifier = ChatProviderDouble(chat_text='{"tier": "heavy", "reason": "apply"}')
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        auto_light_models=LIGHT_REF,
+        auto_standard_models=LIGHT_REF,
+        auto_heavy_models=HEAVY_REF,
+        auto_llm_classifier_enabled=True,
+        auto_llm_classifier_model=CLASSIFIER_REF,
+    )
+    with fallback_client(
+        light,
+        heavy,
+        settings=settings,
+        extra_providers={CLASSIFIER_PROVIDER: classifier},
+    ) as client:
+        response = client.post("/v1/messages", json=_ambiguous_payload("e2e-llm"))
+
+    assert response.status_code == 200, response.text
+    assert len(classifier.chat_models) == 1
+    assert heavy.stream_models == ["heavy-model"]
+    assert light.stream_models == []

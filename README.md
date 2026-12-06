@@ -412,6 +412,18 @@ AUTO_SENSITIVE_MODE=false                          # true: only AUTO_NO_TRAIN_MO
 AUTO_SECRET_ACTION=block                           # block | warn, used when a secret is found
 ```
 
+Optional second opinion for ambiguous prompts:
+
+```dotenv
+AUTO_LLM_CLASSIFIER_ENABLED=false                  # opt-in
+AUTO_LLM_CLASSIFIER_MODEL=openrouter/<free-model>  # provider/model used as judge
+AUTO_LLM_CLASSIFIER_MAX_CHARS=2000                 # prompt truncation
+AUTO_LLM_CLASSIFIER_TIMEOUT_MS=2000                # hard timeout
+AUTO_LLM_CLASSIFIER_CACHE_SIZE=256                 # LRU entries
+```
+
+The classifier runs only when the heuristics return `needs_second_opinion` (no clear signal). Its verdict can raise the tier but never lower it. Timeouts, errors, and invalid JSON keep the heuristic result. The privacy guard runs first: a prompt with secrets is never sent to a model outside `AUTO_NO_TRAIN_MODELS`.
+
 When the outbound messages or system prompt contain a private key, a `.env`-style secret, or a known API token prefix, models not in `AUTO_NO_TRAIN_MODELS` are skipped. If none is eligible, the request is blocked (`block`) or sent to the first candidate with a warning (`warn`). Logs record only reason codes such as `privacy:env_secret`, never the matched text.
 
 <a id="integrations"></a>

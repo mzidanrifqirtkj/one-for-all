@@ -18,10 +18,11 @@ from free_claude_code.autorouter.auto import (
     AutoDecision,
     auto_keys,
     is_auto_model,
-    route_auto,
+    route_auto_async,
 )
 from free_claude_code.autorouter.capability import make_accepts, request_needs
 from free_claude_code.autorouter.decision_log import record_auto_decision
+from free_claude_code.autorouter.llm import LlmClassifier, chat_completion_text
 from free_claude_code.autorouter.privacy import PrivacyPolicy
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
@@ -195,6 +196,42 @@ def _auto_privacy(settings: Settings) -> PrivacyPolicy:
     )
 
 
+def _auto_classifier(lease: RequestRuntimeLease) -> LlmClassifier | None:
+    """Second opinion via the existing provider layer, or None when disabled."""
+    settings = lease.settings
+    ref = settings.auto_llm_classifier_model
+    if not settings.auto_llm_classifier_enabled or not ref:
+        return None
+
+    async def ask(system: str, prompt: str) -> str:
+        handler = ChatHandler(
+            settings,
+            _provider_resolver(lease),
+            generation_id=lease.generation_id,
+            model_info_lookup=lease.model_info,
+        )
+        request = ChatRequest(
+            model=ref,
+            stream=False,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+        )
+        response = await handler.create(request, request_id="auto-classifier")
+        body = getattr(response, "body", b"")
+        return chat_completion_text(body) if isinstance(body, bytes) else ""
+
+    return LlmClassifier(
+        ask=ask,
+        model=ref,
+        policy=_auto_privacy(settings),
+        max_chars=settings.auto_llm_classifier_max_chars,
+        timeout=settings.auto_llm_classifier_timeout_ms / 1000,
+        cache_size=settings.auto_llm_classifier_cache_size,
+    )
+
+
 def _is_provider_failure(response: object) -> bool:
     status = getattr(response, "status_code", None)
     return isinstance(status, int) and (status == 429 or status >= 500)
@@ -240,12 +277,13 @@ async def _create_messages_response(
         )
         if lease.settings.auto_routing_enabled and is_auto_model(raw.get("model")):
             auto_session, auto_turn = auto_keys(raw)
-            auto_decision = route_auto(
+            auto_decision = await route_auto_async(
                 raw,
                 _auto_tier_models(lease.settings),
                 error_streak_limit=lease.settings.auto_escalate_error_streak,
                 accepts=make_accepts(request_needs(raw), lease.model_info),
                 privacy=_auto_privacy(lease.settings),
+                classifier=_auto_classifier(lease),
             )
             raw = {**raw, "model": auto_decision.model}
             request_data = raw
@@ -307,6 +345,7 @@ async def _create_messages_response(
                 raw,
                 latency_ms=int((time.monotonic() - auto_started) * 1000),
                 escalation=auto_escalation,
+                classifier_ms=auto_decision.classifier_ms,
             )
     except ApplicationError as exc:
         if lease is not None:

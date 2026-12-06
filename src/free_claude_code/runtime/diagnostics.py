@@ -80,6 +80,11 @@ ROUTING_FIELDS = (
     "auto_no_train_models",
     "auto_sensitive_mode",
     "auto_secret_action",
+    "auto_llm_classifier_enabled",
+    "auto_llm_classifier_model",
+    "auto_llm_classifier_max_chars",
+    "auto_llm_classifier_timeout_ms",
+    "auto_llm_classifier_cache_size",
 )
 REASONING_FIELDS = (
     "reasoning_policy",
