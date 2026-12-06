@@ -9,6 +9,7 @@ from loguru import logger
 from free_claude_code.application.errors import InvalidRequestError
 
 from .classify import Tier, build_context, classify
+from .privacy import PrivacyPolicy, apply_privacy
 from .tiers import AUTO_MODEL, TierModels
 from .turn import (
     TierLock,
@@ -54,6 +55,7 @@ def route_auto(
     lock: TierLock = TIER_LOCK,
     error_streak_limit: int | None = None,
     accepts: Callable[[str], bool] | None = None,
+    privacy: PrivacyPolicy | None = None,
 ) -> AutoDecision:
     """Pick the model for this request. Logs decisions, never text."""
     messages = raw.get("messages")
@@ -64,7 +66,9 @@ def route_auto(
     session, turn = auto_keys(raw)
 
     if is_title_request(messages, has_tools=has_tools):
-        candidates = models.candidates(Tier.LIGHT)
+        candidates, privacy_reasons = apply_privacy(
+            models.candidates(Tier.LIGHT), raw, privacy
+        )
         served, ref = _choose(candidates, accepts)
         logger.debug("AUTO title request -> tier={} model={}", served, ref)
         return AutoDecision(
@@ -75,7 +79,7 @@ def route_auto(
             locked=Tier.LIGHT,
             served=served,
             confidence=1.0,
-            reasons=("title_request",),
+            reasons=("title_request", *privacy_reasons),
             secondary=ref != candidates[0][1],
         )
 
@@ -96,7 +100,9 @@ def route_auto(
         lock.escalate(session, turn, "tool_error_streak")
         locked_tier = lock.decide(session, turn, locked_tier)
         escalations = ("tool_error_streak",)
-    candidates = models.candidates(locked_tier)
+    candidates, privacy_reasons = apply_privacy(
+        models.candidates(locked_tier), raw, privacy
+    )
     served, ref = _choose(candidates, accepts)
     logger.info(
         "AUTO decision: proposed={} locked={} served={} model={} signals={} turn={}",
@@ -115,7 +121,7 @@ def route_auto(
         locked=locked_tier,
         served=served,
         confidence=decision.confidence,
-        reasons=decision.reasons,
+        reasons=(*decision.reasons, *privacy_reasons),
         secondary=ref != candidates[0][1],
         escalations=escalations,
     )
@@ -127,6 +133,7 @@ def select_auto_model(
     lock: TierLock = TIER_LOCK,
     error_streak_limit: int | None = None,
     accepts: Callable[[str], bool] | None = None,
+    privacy: PrivacyPolicy | None = None,
 ) -> str:
     return route_auto(
         raw,
@@ -134,6 +141,7 @@ def select_auto_model(
         lock,
         error_streak_limit=error_streak_limit,
         accepts=accepts,
+        privacy=privacy,
     ).model
 
 
