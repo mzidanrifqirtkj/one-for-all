@@ -7,6 +7,8 @@ is derived state: it is rebuilt from the files whenever they change.
 import os
 import re
 import sqlite3
+import threading
+import time
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -22,6 +24,12 @@ ROOT_DIRNAME = "memory"
 INDEX_FILENAME = ".index.sqlite"
 DEFAULT_PROJECT = "default"
 MAX_QUERY_TOKENS = 16
+BUSY_TIMEOUT = 10.0
+_RETRY_DELAY = 0.02
+
+# PRAGMA journal_mode / executescript take a write lock; the MCP server runs
+# each tool call in its own thread, so serialise index setup in-process.
+_INIT_LOCK = threading.Lock()
 
 _PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
@@ -179,10 +187,24 @@ class MemoryStore:
 
     def _connect(self) -> sqlite3.Connection:
         self.root.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self.root / INDEX_FILENAME)
-        db.execute("PRAGMA journal_mode=WAL")
-        db.executescript(_SCHEMA)
-        return db
+        path = self.root / INDEX_FILENAME
+        deadline = time.monotonic() + BUSY_TIMEOUT
+        while True:
+            db = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
+            db.execute(f"PRAGMA busy_timeout = {int(BUSY_TIMEOUT * 1000)}")
+            try:
+                # Switching to WAL takes an exclusive lock and ignores
+                # busy_timeout, so other processes must retry.
+                with _INIT_LOCK:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.executescript(_SCHEMA)
+            except sqlite3.OperationalError as exc:
+                db.close()
+                if "locked" not in str(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(_RETRY_DELAY)
+                continue
+            return db
 
     @contextmanager
     def _db(self) -> Generator[sqlite3.Connection]:
