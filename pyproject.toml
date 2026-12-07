@@ -43,6 +43,7 @@ dependencies = [
     "pyperclip>=1.11.0",
     "sqlalchemy>=2.1.8",
     "ruamel-yaml>=0.19.1",
+    "mcp>=2.3.0",
 ]
 
 [project.scripts]
@@ -60,6 +61,7 @@ fcc-muse = "free_claude_code.cli.launchers.muse:launch"
 fcc-agy = "free_claude_code.cli.launchers.agy:launch"
 fcc-aider = "free_claude_code.cli.launchers.aider:launch"
 fcc-routing = "free_claude_code.autorouter.report:main"
+fcc-memory = "free_claude_code.memory.server:main"
 
 [project.gui-scripts]
 fcc-desktop = "free_claude_code.cli.desktop_entrypoint:launch"
