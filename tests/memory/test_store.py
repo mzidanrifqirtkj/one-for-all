@@ -1,5 +1,9 @@
 """Memory store behaviour: files on disk, index in SQLite FTS5."""
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,3 +81,60 @@ def test_fts_query_quotes_every_token_and_survives_punctuation() -> None:
     assert fts_query("Router, lock!") == '"router" OR "lock"'
     assert fts_query("   ") == ""
     assert '""' not in fts_query('"; DROP TABLE notes; --')
+
+
+def test_pipelined_tool_calls_do_not_hit_database_is_locked(tmp_path: Path) -> None:
+    # MCP runs sync tools on worker threads, so back-to-back tool calls open the
+    # index concurrently. Switching a fresh database to WAL takes an exclusive
+    # lock that busy_timeout ignores, so index setup has to retry.
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": dict[str, object](),
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "memory_write",
+                "arguments": {"project": "p", "title": "T", "content": "c"},
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "memory_search",
+                "arguments": {"query": "c", "project": "p"},
+            },
+        },
+    ]
+    stdin = "".join(json.dumps(r) + "\n" for r in requests)
+
+    for attempt in range(5):
+        root = tmp_path / str(attempt)
+        env = {**os.environ, "FCC_MEMORY_DIR": str(root)}
+        proc = subprocess.run(
+            [sys.executable, "-m", "free_claude_code.memory"],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+            check=False,
+        )
+        combined = proc.stdout + proc.stderr
+        assert "database is locked" not in combined, combined
+
+    notes = list((root / "p").glob("*.md"))
+    assert len(notes) == 1
+    assert "c" in notes[0].read_text(encoding="utf-8")
