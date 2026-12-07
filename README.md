@@ -426,6 +426,25 @@ The classifier runs only when the heuristics return `needs_second_opinion` (no c
 
 When the outbound messages or system prompt contain a private key, a `.env`-style secret, or a known API token prefix, models not in `AUTO_NO_TRAIN_MODELS` are skipped. If none is eligible, the request is blocked (`block`) or sent to the first candidate with a warning (`warn`). Logs record only reason codes such as `privacy:env_secret`, never the matched text.
 
+## Shared Project Memory (MCP)
+
+A small MCP server that gives every model the same long-term project notes. Switching models mid-project no longer loses decisions or conventions. It is independent of auto routing.
+
+Notes are plain markdown under `~/.fcc/memory/<project>/`, indexed with SQLite FTS5. Tools: `memory_search`, `memory_write`, `memory_list`, `memory_delete`.
+
+```bash
+claude mcp add fcc-memory -- fcc-memory       # Claude Code
+opencode mcp add fcc-memory -- fcc-memory     # opencode
+```
+
+```toml
+# ~/.codex/config.toml
+[mcp_servers."fcc-memory"]
+command = "fcc-memory"
+```
+
+Set `FCC_MEMORY_DIR` to move the store (default `~/.fcc/memory`). `.index.sqlite` is derived state; delete it and the notes are re-indexed. Back up by copying the directory or committing it with git. See [docs/memory-mcp.md](docs/memory-mcp.md) for the snippet that tells an agent when to search and when to write.
+
 <a id="integrations"></a>
 <a id="connect-your-client"></a>
 

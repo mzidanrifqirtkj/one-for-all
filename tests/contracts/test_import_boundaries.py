@@ -23,6 +23,7 @@ ALLOWED_PACKAGE_DEPENDENCIES: dict[str, set[str]] = {
     "api": {"application", "autorouter", "config", "core"},
     "autorouter": {"application", "config"},
     "harnesses": {"application", "config", "core"},
+    "memory": {"config"},
     "cli": {"application", "config", "core", "harnesses"},
     "runtime": {
         "api",
