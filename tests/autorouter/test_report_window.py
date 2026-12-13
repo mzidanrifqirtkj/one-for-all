@@ -8,8 +8,13 @@ NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 
 
 def _row(ts: datetime, served: str = "light") -> dict[str, object]:
-    return {"ts": ts.isoformat(), "served": served, "input_tokens": 10,
-            "latency_ms": 50, "model": "open_router/x"}
+    return {
+        "ts": ts.isoformat(),
+        "served": served,
+        "input_tokens": 10,
+        "latency_ms": 50,
+        "model": "open_router/x",
+    }
 
 
 def _write(path: Path, rows: list[dict[str, object]]) -> None:

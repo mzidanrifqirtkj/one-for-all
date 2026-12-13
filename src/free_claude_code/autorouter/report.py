@@ -75,7 +75,7 @@ def _parse_lines(raw: bytes, since: datetime) -> tuple[list[dict[str, object]], 
         try:
             row = _parse_object(line)
             timestamp = datetime.fromisoformat(str(row["ts"]))
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             skipped += 1
             continue
         if timestamp >= since:

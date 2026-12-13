@@ -7,8 +7,12 @@ PRICES = {"light": 0.0, "standard": 1.0, "heavy": 3.0}
 
 
 def _row(model: str, served: str, tokens: int, latency: int = 100) -> dict[str, object]:
-    return {"model": model, "served": served, "input_tokens": tokens,
-            "latency_ms": latency}
+    return {
+        "model": model,
+        "served": served,
+        "input_tokens": tokens,
+        "latency_ms": latency,
+    }
 
 
 def test_aggregate_models_groups_by_model_and_tier() -> None:

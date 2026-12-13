@@ -18,16 +18,38 @@ def _local_client(app: FastAPI) -> TestClient:
 
 def _seed(path: Path) -> None:
     rows = [
-        {"ts": NOW, "session": "s1", "turn": "t1", "proposed": "light",
-         "locked": "light", "served": "light",
-         "model": "open_router/cheap", "confidence": 1.0, "reasons": ["light_keyword"],
-         "secondary": False, "escalations": [], "input_tokens": 1000,
-         "latency_ms": 50, "classifier_ms": 0},
-        {"ts": NOW, "session": "s1", "turn": "t2", "proposed": "heavy",
-         "locked": "heavy", "served": "heavy",
-         "model": "open_router/dear", "confidence": 1.0, "reasons": ["heavy_keyword"],
-         "secondary": False, "escalations": [], "input_tokens": 2000,
-         "latency_ms": 900, "classifier_ms": 0},
+        {
+            "ts": NOW,
+            "session": "s1",
+            "turn": "t1",
+            "proposed": "light",
+            "locked": "light",
+            "served": "light",
+            "model": "open_router/cheap",
+            "confidence": 1.0,
+            "reasons": ["light_keyword"],
+            "secondary": False,
+            "escalations": [],
+            "input_tokens": 1000,
+            "latency_ms": 50,
+            "classifier_ms": 0,
+        },
+        {
+            "ts": NOW,
+            "session": "s1",
+            "turn": "t2",
+            "proposed": "heavy",
+            "locked": "heavy",
+            "served": "heavy",
+            "model": "open_router/dear",
+            "confidence": 1.0,
+            "reasons": ["heavy_keyword"],
+            "secondary": False,
+            "escalations": [],
+            "input_tokens": 2000,
+            "latency_ms": 900,
+            "classifier_ms": 0,
+        },
     ]
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 
@@ -78,13 +100,27 @@ def test_tail_after_offset_returns_only_new_rows(
     first = client.get("/admin/api/routing?since=24h").json()
     log = tmp_path / "decisions.jsonl"
     with log.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({
-            "ts": NOW, "session": "s2", "turn": "t3", "proposed": "standard",
-            "locked": "standard", "served": "standard", "model": "open_router/mid",
-            "confidence": 1.0, "reasons": ["tools"], "secondary": False,
-            "escalations": [], "input_tokens": 500, "latency_ms": 100,
-            "classifier_ms": 0,
-        }) + "\n")
+        handle.write(
+            json.dumps(
+                {
+                    "ts": NOW,
+                    "session": "s2",
+                    "turn": "t3",
+                    "proposed": "standard",
+                    "locked": "standard",
+                    "served": "standard",
+                    "model": "open_router/mid",
+                    "confidence": 1.0,
+                    "reasons": ["tools"],
+                    "secondary": False,
+                    "escalations": [],
+                    "input_tokens": 500,
+                    "latency_ms": 100,
+                    "classifier_ms": 0,
+                }
+            )
+            + "\n"
+        )
     tail = client.get(
         f"/admin/api/routing?since=24h&after={first['window']['after']}"
     ).json()
@@ -92,7 +128,9 @@ def test_tail_after_offset_returns_only_new_rows(
     assert tail["tail"][0]["model"] == "open_router/mid"
 
 
-def test_non_loopback_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_non_loopback_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     app = _app_with_log(monkeypatch, tmp_path)
     client = TestClient(app, base_url="http://example.test", client=("10.1.2.3", 50000))
     assert client.get("/admin/api/routing").status_code == 403
