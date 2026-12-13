@@ -43,6 +43,16 @@ def test_zero_tier_price_is_still_a_tier_price() -> None:
     assert only.price_source == "tier"
 
 
+def test_render_by_model_lines() -> None:
+    from free_claude_code.autorouter.report import render_by_model
+
+    rows = [_row("open_router/cheap", "light", 1_000_000)]
+    models = aggregate_models(rows, PRICES, {"open_router/cheap": 0.1})
+    text = render_by_model(models)
+    assert "open_router/cheap" in text
+    assert "$0.1000" in text
+
+
 def test_cost_breakdown_counts_price_sources() -> None:
     rows = [
         _row("open_router/cheap", "light", 1_000_000),

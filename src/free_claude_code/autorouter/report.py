@@ -284,11 +284,22 @@ def render(summary: Summary, since_label: str) -> str:
     return "\n".join(lines)
 
 
+def render_by_model(models: Sequence[ModelSummary]) -> str:
+    lines = ["model                          reqs  $/1M"]
+    for item in models:
+        price = (
+            "n/a" if item.usd_per_1m_input is None else f"${item.usd_per_1m_input:.4f}"
+        )
+        lines.append(f"{item.model:<30} {item.requests:>4}  {price}")
+    return "\n".join(lines)
+
+
 @dataclass
 class _Args:
     command: str = ""
     since: str = "7d"
     path: Path | None = None
+    by_model: bool = False
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -297,12 +308,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     stats = sub.add_parser("stats", help="Summarize auto routing decisions.")
     stats.add_argument("--since", default="7d", help="Window: 30m, 24h, 7d.")
     stats.add_argument("--path", type=Path, default=None, help="Decision log file.")
+    stats.add_argument("--by-model", action="store_true", help="Per-model totals.")
     args = parser.parse_args(argv, namespace=_Args())
 
     now = datetime.now(UTC)
     since = parse_since(args.since, now)
     prices = parse_prices(get_settings().auto_routing_prices)
     rows = read_records(args.path or log_path(), since)
+    if args.by_model:
+        print(render_by_model(aggregate_models(rows, prices, {})))
+        return 0
     print(render(aggregate(rows, prices), args.since))
     return 0
 
