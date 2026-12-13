@@ -96,3 +96,13 @@ def test_non_loopback_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     app = _app_with_log(monkeypatch, tmp_path)
     client = TestClient(app, base_url="http://example.test", client=("10.1.2.3", 50000))
     assert client.get("/admin/api/routing").status_code == 403
+
+
+def test_routing_asset_and_page_are_served() -> None:
+    from free_claude_code.core.version import package_version
+
+    client = _local_client(create_test_app(Settings(model="open_router/cheap")))
+    assert client.get("/admin/routing").status_code == 200
+    asset = client.get(f"/admin/assets/{package_version()}/routing.js")
+    assert asset.status_code == 200
+    assert "RoutingDashboard" in asset.text
