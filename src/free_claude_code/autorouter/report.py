@@ -4,7 +4,7 @@ import argparse
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -162,6 +162,104 @@ def aggregate(
 
 def _rate(part: int, total: int) -> float:
     return part / total if total else 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSummary:
+    model: str
+    requests: int
+    tiers: dict[str, int]
+    input_tokens: int
+    avg_latency_ms: float
+    usd_per_1m_input: float | None
+    price_source: str
+
+
+@dataclass(frozen=True, slots=True)
+class CostBreakdown:
+    estimated_usd: float
+    baseline_heavy_usd: float
+    saved_usd: float
+    priced_by_model: int
+    priced_by_tier: int
+    unpriced: int
+
+
+@dataclass(slots=True)
+class _ModelAcc:
+    requests: int = 0
+    tiers: dict[str, int] = field(default_factory=dict)
+    tokens: int = 0
+    latency_total: int = 0
+    first_tier: str = ""
+
+
+def aggregate_models(
+    rows: Sequence[Mapping[str, object]],
+    tier_prices: dict[str, float],
+    model_prices: Mapping[str, float],
+) -> list[ModelSummary]:
+    """Group rows by model, newest data only; sorted by request count."""
+    grouped: dict[str, _ModelAcc] = {}
+    for row in rows:
+        model = str(row.get("model", ""))
+        if not model:
+            continue
+        acc = grouped.setdefault(model, _ModelAcc())
+        if not acc.first_tier:
+            acc.first_tier = str(row.get("served", ""))
+        acc.requests += 1
+        tier = str(row.get("served", ""))
+        acc.tiers[tier] = acc.tiers.get(tier, 0) + 1
+        acc.tokens += int(str(row.get("input_tokens", 0)))
+        acc.latency_total += int(str(row.get("latency_ms", 0)))
+
+    summaries: list[ModelSummary] = []
+    for model, acc in grouped.items():
+        if model in model_prices:
+            usd, source = model_prices[model], "model"
+        else:
+            usd, source = tier_prices[acc.first_tier], "tier"
+        summaries.append(
+            ModelSummary(
+                model=model,
+                requests=acc.requests,
+                tiers=dict(acc.tiers),
+                input_tokens=acc.tokens,
+                avg_latency_ms=acc.latency_total / acc.requests,
+                usd_per_1m_input=usd,
+                price_source=source,
+            )
+        )
+    summaries.sort(key=lambda item: item.requests, reverse=True)
+    return summaries
+
+
+def cost_breakdown(
+    summaries: Sequence[ModelSummary], tier_prices: dict[str, float]
+) -> CostBreakdown:
+    priced_by_model = priced_by_tier = 0
+    estimated = 0.0
+    tokens_total = 0
+    for summary in summaries:
+        tokens_total += summary.input_tokens
+        if summary.usd_per_1m_input is None:
+            continue
+        estimated += summary.input_tokens * summary.usd_per_1m_input / 1_000_000
+        if summary.price_source == "model":
+            priced_by_model += summary.requests
+        else:
+            priced_by_tier += summary.requests
+    baseline = tokens_total * tier_prices["heavy"] / 1_000_000
+    unpriced = sum(s.requests for s in summaries) - (priced_by_model + priced_by_tier)
+    return CostBreakdown(
+        estimated_usd=estimated,
+        baseline_heavy_usd=baseline,
+        saved_usd=baseline - estimated,
+        priced_by_model=priced_by_model,
+        priced_by_tier=priced_by_tier,
+        unpriced=unpriced,
+    )
 
 
 def render(summary: Summary, since_label: str) -> str:
