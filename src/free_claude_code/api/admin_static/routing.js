@@ -157,9 +157,10 @@
 
   function schedule() {
     clearTimeout(timer);
-    if (!active) return;
+    if (!active || document.hidden) return;
     timer = setTimeout(async () => {
-      await pollTail();
+      if (offset == null) await loadFull();
+      else await pollTail();
       schedule();
     }, POLL_MS);
   }
