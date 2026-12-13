@@ -144,3 +144,26 @@ def test_routing_asset_and_page_are_served() -> None:
     asset = client.get(f"/admin/assets/{package_version()}/routing.js")
     assert asset.status_code == 200
     assert "RoutingDashboard" in asset.text
+
+
+def test_negative_after_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _local_client(_app_with_log(monkeypatch, tmp_path))
+    response = client.get("/admin/api/routing?since=24h&after=-1")
+    assert response.status_code == 400
+
+
+def test_bad_ts_and_missing_fields_are_skipped_not_fatal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app = _app_with_log(monkeypatch, tmp_path)
+    log = tmp_path / "decisions.jsonl"
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write('{"ts": "2026-12-13T12:00:00", "served": "light"}\n')
+        handle.write('{"ts": "2026-12-13T12:00:00+00:00"}\n')
+    response = _local_client(app).get("/admin/api/routing?since=24h")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["window"]["records"] == 2
+    assert body["window"]["skipped_lines"] == 2

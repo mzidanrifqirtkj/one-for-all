@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from free_claude_code.autorouter.decision_log import log_path
 from free_claude_code.autorouter.report import (
@@ -93,7 +93,7 @@ def _payload(
 
 
 @router.get("/admin/api/routing")
-async def routing_summary(
+def routing_summary(
     request: Request,
     since: str = "24h",
     after: int | None = None,
@@ -102,6 +102,8 @@ async def routing_summary(
 ):
     """Auto-routing decisions for the Admin dashboard."""
     require_loopback_admin(request)
+    if after is not None and after < 0:
+        raise HTTPException(status_code=400, detail="after must be >= 0")
     settings = services.requests.catalog_snapshot().settings
     since_dt: datetime = parse_since(since, datetime.now(UTC))
     path: Path = log_path()
