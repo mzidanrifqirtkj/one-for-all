@@ -66,7 +66,18 @@ class LogWindow:
     skipped_lines: int
 
 
+_REQUIRED_FIELDS = (
+    "ts",
+    "input_tokens",
+    "served",
+    "latency_ms",
+    "escalations",
+    "secondary",
+)
+
+
 def _parse_lines(raw: bytes, since: datetime) -> tuple[list[dict[str, object]], int]:
+    """Parse complete JSONL lines; malformed ones are skipped, never fatal."""
     rows: list[dict[str, object]] = []
     skipped = 0
     for line in raw.decode("utf-8", errors="replace").splitlines():
@@ -74,13 +85,31 @@ def _parse_lines(raw: bytes, since: datetime) -> tuple[list[dict[str, object]], 
             continue
         try:
             row = _parse_object(line)
+            if any(key not in row for key in _REQUIRED_FIELDS):
+                raise KeyError("missing field")
             timestamp = datetime.fromisoformat(str(row["ts"]))
-        except ValueError, KeyError:
+            if timestamp.tzinfo is None:
+                raise ValueError("naive timestamp")
+            int(str(row["input_tokens"]))
+            int(str(row["latency_ms"]))
+            served = str(row["served"])
+            if served not in _TIERS:
+                raise ValueError(f"unknown tier {served!r}")
+            keep = timestamp >= since
+        except ValueError, KeyError, TypeError:
             skipped += 1
             continue
-        if timestamp >= since:
+        if keep:
             rows.append(row)
     return rows, skipped
+
+
+def _complete_prefix(buffer: bytes) -> bytes:
+    """Drop a trailing partial line so a writer mid-append is re-read next poll."""
+    if buffer.endswith(b"\n"):
+        return buffer
+    cut = buffer.rfind(b"\n")
+    return buffer[: cut + 1] if cut >= 0 else b""
 
 
 def read_window(
@@ -108,23 +137,34 @@ def read_window(
     if truncated:
         # The first line is probably cut mid-record; drop it.
         buffer = buffer.split(b"\n", 1)[1] if b"\n" in buffer else b""
-    rows, skipped = _parse_lines(buffer, since)
-    return LogWindow(tuple(rows), size, truncated, skipped)
+    complete = _complete_prefix(buffer)
+    rows, skipped = _parse_lines(complete, since)
+    return LogWindow(
+        tuple(rows), size - (len(buffer) - len(complete)), truncated, skipped
+    )
 
 
-def read_tail(path: Path, offset: int, since: datetime) -> LogWindow:
-    """Read records appended past a byte offset."""
+def read_tail(
+    path: Path,
+    offset: int,
+    since: datetime,
+    *,
+    cap: int = 8_388_608,
+) -> LogWindow:
+    """Read records appended past a byte offset, bounded by ``cap`` bytes."""
     if not path.exists():
         return LogWindow((), offset, False, 0)
     size = path.stat().st_size
-    if offset > size:
-        # The log was truncated or replaced; restart from the beginning.
-        return read_window(path, since)
+    if offset > size or size - offset > cap:
+        # Restart from the beginning when the log was replaced or the tail is
+        # larger than the cap; ``truncated`` surfaces the capped slice.
+        return read_window(path, since, cap=cap)
     with path.open("rb") as handle:
         handle.seek(offset)
         buffer = handle.read()
-    rows, skipped = _parse_lines(buffer, since)
-    return LogWindow(tuple(rows), size, False, skipped)
+    complete = _complete_prefix(buffer)
+    rows, skipped = _parse_lines(complete, since)
+    return LogWindow(tuple(rows), offset + len(complete), False, skipped)
 
 
 @dataclass(frozen=True, slots=True)

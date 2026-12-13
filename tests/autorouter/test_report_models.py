@@ -73,3 +73,25 @@ def test_cost_breakdown_counts_price_sources() -> None:
     assert cost.estimated_usd == 0.1 + 3.0 + 0.0
     assert cost.baseline_heavy_usd == 9.0
     assert cost.saved_usd == cost.baseline_heavy_usd - cost.estimated_usd
+
+
+def test_naive_timestamp_line_is_skipped() -> None:
+    from datetime import UTC, datetime
+
+    from free_claude_code.autorouter.report import _parse_lines
+
+    raw = b'{"ts": "2026-12-13T12:00:00", "served": "light", "input_tokens": 1, "latency_ms": 1, "escalations": [], "secondary": false}\n'
+    rows, skipped = _parse_lines(raw, datetime(2026, 12, 13, tzinfo=UTC))
+    assert rows == []
+    assert skipped == 1
+
+
+def test_missing_required_field_line_is_skipped() -> None:
+    from datetime import UTC, datetime
+
+    from free_claude_code.autorouter.report import _parse_lines
+
+    raw = b'{"ts": "2026-12-13T12:00:00+00:00"}\n'
+    rows, skipped = _parse_lines(raw, datetime(2026, 12, 13, tzinfo=UTC))
+    assert rows == []
+    assert skipped == 1

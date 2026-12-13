@@ -14,6 +14,8 @@ def _row(ts: datetime, served: str = "light") -> dict[str, object]:
         "input_tokens": 10,
         "latency_ms": 50,
         "model": "open_router/x",
+        "escalations": [],
+        "secondary": False,
     }
 
 
@@ -67,3 +69,44 @@ def test_read_tail_returns_only_new_lines(tmp_path: Path) -> None:
     assert len(tail.rows) == 1
     assert tail.rows[0]["served"] == "heavy"
     assert tail.offset > first.offset
+
+
+def test_read_tail_caps_the_bytes_it_reads(tmp_path: Path) -> None:
+    path = tmp_path / "decisions.jsonl"
+    _write(path, [_row(NOW) for _ in range(500)])
+    tail = read_tail(path, 0, NOW - timedelta(days=1), cap=256)
+    assert tail.truncated is True
+    assert len(tail.rows) < 500
+
+
+def test_read_window_leaves_a_partial_trailing_line_unconsumed(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "decisions.jsonl"
+    _write(path, [_row(NOW)])
+    complete = path.stat().st_size
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"ts": "2026-12-1')
+    window = read_window(path, NOW - timedelta(days=1))
+    assert len(window.rows) == 1
+    assert window.skipped_lines == 0
+    assert window.offset == complete
+
+
+def test_partial_trailing_line_is_read_once_completed(tmp_path: Path) -> None:
+    path = tmp_path / "decisions.jsonl"
+    _write(path, [_row(NOW)])
+    complete = path.stat().st_size
+    partial = json.dumps(_row(NOW, "heavy"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(partial[:10])
+    first = read_tail(path, complete, NOW - timedelta(days=1))
+    assert first.rows == ()
+    assert first.offset == complete
+    assert first.skipped_lines == 0
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(partial[10:] + "\n")
+    second = read_tail(path, first.offset, NOW - timedelta(days=1))
+    assert len(second.rows) == 1
+    assert second.rows[0]["served"] == "heavy"
+    assert second.skipped_lines == 0
