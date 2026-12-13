@@ -137,6 +137,7 @@
       offset = summary.window.after;
       render(summary);
     } catch (error) {
+      offset = null;
       message(`Routing data unavailable: ${error}`, "message-area error");
     }
   }
@@ -151,6 +152,7 @@
       if (!tailList && (summary.tail || []).length) await loadFull();
       else appendTail(summary.tail);
     } catch (error) {
+      offset = null;
       message(`Routing data unavailable: ${error}`, "message-area error");
     }
   }
