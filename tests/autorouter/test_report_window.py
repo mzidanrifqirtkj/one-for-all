@@ -49,6 +49,7 @@ def test_read_window_flags_truncation_at_the_cap(tmp_path: Path) -> None:
     window = read_window(path, NOW - timedelta(days=1), chunk=64, cap=256)
     assert window.truncated is True
     assert len(window.rows) < 500
+    assert window.skipped_lines == 0
 
 
 def test_read_tail_returns_only_new_lines(tmp_path: Path) -> None:
