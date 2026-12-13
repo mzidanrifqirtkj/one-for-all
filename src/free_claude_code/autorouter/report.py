@@ -59,6 +59,75 @@ def read_records(path: Path, since: datetime) -> list[dict[str, object]]:
 
 
 @dataclass(frozen=True, slots=True)
+class LogWindow:
+    rows: tuple[dict[str, object], ...]
+    offset: int
+    truncated: bool
+    skipped_lines: int
+
+
+def _parse_lines(raw: bytes, since: datetime) -> tuple[list[dict[str, object]], int]:
+    rows: list[dict[str, object]] = []
+    skipped = 0
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = _parse_object(line)
+            timestamp = datetime.fromisoformat(str(row["ts"]))
+        except (ValueError, KeyError):
+            skipped += 1
+            continue
+        if timestamp >= since:
+            rows.append(row)
+    return rows, skipped
+
+
+def read_window(
+    path: Path,
+    since: datetime,
+    *,
+    chunk: int = 262_144,
+    cap: int = 8_388_608,
+) -> LogWindow:
+    """Read backward from EOF until the window is covered or the cap is hit."""
+    if not path.exists():
+        return LogWindow((), 0, False, 0)
+    size = path.stat().st_size
+    consumed = 0
+    pos = size
+    with path.open("rb") as handle:
+        buffer = b""
+        while pos > 0 and consumed < cap:
+            step = min(chunk, pos, cap - consumed)
+            pos -= step
+            handle.seek(pos)
+            buffer = handle.read(step) + buffer
+            consumed += step
+    truncated = pos > 0
+    if truncated:
+        # The first line is probably cut mid-record; drop it.
+        buffer = buffer.split(b"\n", 1)[1] if b"\n" in buffer else b""
+    rows, skipped = _parse_lines(buffer, since)
+    return LogWindow(tuple(rows), size, truncated, skipped)
+
+
+def read_tail(path: Path, offset: int, since: datetime) -> LogWindow:
+    """Read records appended past a byte offset."""
+    if not path.exists():
+        return LogWindow((), offset, False, 0)
+    size = path.stat().st_size
+    if offset > size:
+        # The log was truncated or replaced; restart from the beginning.
+        return read_window(path, since)
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        buffer = handle.read()
+    rows, skipped = _parse_lines(buffer, since)
+    return LogWindow(tuple(rows), size, False, skipped)
+
+
+@dataclass(frozen=True, slots=True)
 class Summary:
     total: int
     served: dict[str, int]
