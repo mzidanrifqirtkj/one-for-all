@@ -213,6 +213,9 @@ class ModelSummary:
     avg_latency_ms: float
     usd_per_1m_input: float | None
     price_source: str
+    # Total estimated cost for this model's requests; per-tier when the price
+    # came from AUTO_ROUTING_PRICES, flat when it came from the model catalog.
+    estimated_usd: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +235,7 @@ class _ModelAcc:
     tokens: int = 0
     latency_total: int = 0
     first_tier: str = ""
+    tokens_by_tier: dict[str, int] = field(default_factory=dict)
 
 
 def aggregate_models(
@@ -251,15 +255,24 @@ def aggregate_models(
         acc.requests += 1
         tier = str(row.get("served", ""))
         acc.tiers[tier] = acc.tiers.get(tier, 0) + 1
-        acc.tokens += int(str(row.get("input_tokens", 0)))
+        tokens = int(str(row.get("input_tokens", 0)))
+        acc.tokens += tokens
+        acc.tokens_by_tier[tier] = acc.tokens_by_tier.get(tier, 0) + tokens
         acc.latency_total += int(str(row.get("latency_ms", 0)))
 
     summaries: list[ModelSummary] = []
     for model, acc in grouped.items():
         if model in model_prices:
             usd, source = model_prices[model], "model"
+            estimated = acc.tokens * usd / 1_000_000
         else:
             usd, source = tier_prices[acc.first_tier], "tier"
+            # A model can serve several tiers. Price each tier's tokens at that
+            # tier, or a light-to-heavy escalation is billed as light.
+            estimated = sum(
+                tokens * tier_prices.get(tier, 0.0) / 1_000_000
+                for tier, tokens in acc.tokens_by_tier.items()
+            )
         summaries.append(
             ModelSummary(
                 model=model,
@@ -269,6 +282,7 @@ def aggregate_models(
                 avg_latency_ms=acc.latency_total / acc.requests,
                 usd_per_1m_input=usd,
                 price_source=source,
+                estimated_usd=estimated,
             )
         )
     summaries.sort(key=lambda item: item.requests, reverse=True)
@@ -285,7 +299,7 @@ def cost_breakdown(
         tokens_total += summary.input_tokens
         if summary.usd_per_1m_input is None:
             continue
-        estimated += summary.input_tokens * summary.usd_per_1m_input / 1_000_000
+        estimated += summary.estimated_usd
         if summary.price_source == "model":
             priced_by_model += summary.requests
         else:
