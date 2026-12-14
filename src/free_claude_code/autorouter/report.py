@@ -10,7 +10,7 @@ from pathlib import Path
 
 from free_claude_code.config.loader import get_settings
 
-from .decision_log import log_path
+from .decision_log import log_path, rotated_path
 
 _SINCE_RE = re.compile(r"(\d+)([mhd])")
 _TIERS = ("light", "standard", "heavy")
@@ -354,6 +354,7 @@ class _Args:
     since: str = "7d"
     path: Path | None = None
     by_model: bool = False
+    archive: bool = False
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -363,12 +364,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     stats.add_argument("--since", default="7d", help="Window: 30m, 24h, 7d.")
     stats.add_argument("--path", type=Path, default=None, help="Decision log file.")
     stats.add_argument("--by-model", action="store_true", help="Per-model totals.")
+    stats.add_argument(
+        "--archive",
+        action="store_true",
+        help="Read the rotated archive (decisions.jsonl.1) instead of the active log.",
+    )
     args = parser.parse_args(argv, namespace=_Args())
 
     now = datetime.now(UTC)
     since = parse_since(args.since, now)
     prices = parse_prices(get_settings().auto_routing_prices)
-    rows = read_records(args.path or log_path(), since)
+    if args.path is not None:
+        log_file = args.path
+    elif args.archive:
+        log_file = rotated_path(log_path())
+    else:
+        log_file = log_path()
+    rows = read_records(log_file, since)
     if args.by_model:
         print(render_by_model(aggregate_models(rows, prices, {})))
         return 0
