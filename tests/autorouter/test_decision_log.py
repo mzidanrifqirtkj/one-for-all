@@ -126,3 +126,38 @@ def test_escalation_arg_reaches_record(
     row: dict[str, object] = json.loads((tmp_path / "decisions.jsonl").read_text())
     assert row["escalations"] == ["context_overflow"]
     assert row["session"] == "none"
+
+
+def test_log_rotates_and_keeps_one_archive(tmp_path: Path) -> None:
+    from free_claude_code.autorouter.decision_log import (
+        DecisionRecord,
+        append_record,
+        rotated_path,
+    )
+
+    path = tmp_path / "decisions.jsonl"
+    record = DecisionRecord(
+        ts=NOW.isoformat(),
+        session="s",
+        turn="t",
+        proposed="light",
+        locked="light",
+        served="light",
+        model="open_router/x",
+        confidence=1.0,
+        reasons=("r",),
+        secondary=False,
+        escalations=(),
+        input_tokens=1,
+        latency_ms=1,
+    )
+    append_record(record, path, max_bytes=10)
+    append_record(record, path, max_bytes=10)
+    append_record(record, path, max_bytes=10)
+
+    archive = rotated_path(path)
+    assert archive.exists()
+    # Only the active file and one archive exist; no .1.1 chain.
+    assert not rotated_path(archive).exists()
+    assert path.exists()
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
