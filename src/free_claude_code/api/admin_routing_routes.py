@@ -75,6 +75,9 @@ def _payload(
             "priced_by_model": cost.priced_by_model,
             "priced_by_tier": cost.priced_by_tier,
             "unpriced": cost.unpriced,
+            # False when neither a model price nor a non-zero tier price exists,
+            # so the UI can show "not set" instead of a misleading $0.0000.
+            "prices_configured": bool(model_prices) or any(tier_prices.values()),
         },
         "models": [
             {
