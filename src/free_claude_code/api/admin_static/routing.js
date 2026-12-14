@@ -110,18 +110,41 @@
     trimTail();
   }
 
+  function windowPicker() {
+    const wrap = el("div", undefined, "integration-actions");
+    for (const label of ["24h", "7d"]) {
+      const button = el("button", label, "secondary-button");
+      button.type = "button";
+      if (label === since) button.classList.add("primary-button");
+      button.addEventListener("click", () => {
+        if (since === label) return;
+        since = label;
+        offset = null;
+        pollsSinceFull = 0;
+        void loadFull();
+        schedule();
+      });
+      wrap.appendChild(button);
+    }
+    return wrap;
+  }
+
   function render(summary) {
     if (!root) return;
     root.replaceChildren();
     tailList = null;
+    const picker = windowPicker();
     if (summary.window.truncated) {
       root.append(
+        picker,
         el(
           "p",
-          "Showing a capped slice; widen the window or rotate the log.",
+          "Showing a capped slice of a large log; narrow the window if counts look low.",
           "message-area error"
         )
       );
+    } else {
+      root.append(picker);
     }
     if (summary.window.records === 0) {
       root.append(
