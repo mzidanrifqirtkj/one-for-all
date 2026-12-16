@@ -152,15 +152,25 @@ def test_auto_model_is_listed_only_when_routing_enabled() -> None:
     assert "auto" not in disabled_ids
 
 
+def _settings_with_key(provider_id: str, key: str, **values: object) -> Settings:
+    """Build Settings with one provider key under the post-merge schema."""
+    base = Settings(model="nvidia_nim/primary-model", **values)
+    providers = dict(base.providers)
+    providers[provider_id] = providers[provider_id].model_copy(
+        update={"api_keys": normalize_api_keys(key)}
+    )
+    return Settings(
+        model="nvidia_nim/primary-model",
+        **values,
+        providers=providers,
+    )
+
+
 def test_empty_tier_settings_pick_discovered_models_by_context_window() -> None:
     """No AUTO_*_MODELS: tiers come from discovered models, smallest first."""
     small = ControlledFallbackProvider(text="ok")
     large = ControlledFallbackProvider(text="ok")
-    settings = Settings(
-        model="nvidia_nim/primary-model",
-        auto_routing_enabled=True,
-        nvidia_nim_api_keys=normalize_api_keys("test-key"),
-    )
+    settings = _settings_with_key("nvidia_nim", "test-key", auto_routing_enabled=True)
     with fallback_client(
         small,
         large,
