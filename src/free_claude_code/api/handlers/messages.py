@@ -30,6 +30,7 @@ from free_claude_code.application.response_collection import (
 )
 from free_claude_code.application.routing import (
     ModelRouter,
+    ResolvedModelRoute,
     RoutedMessagesRequest,
     RoutedNativeMessagesRequest,
 )
@@ -116,7 +117,11 @@ class MessagesHandler:
             )
 
     async def create(
-        self, request_data: MessagesRequest, *, request_id: str | None = None
+        self,
+        request_data: MessagesRequest,
+        *,
+        request_id: str | None = None,
+        resolved: ResolvedModelRoute | None = None,
     ) -> object:
         """Create an Anthropic-compatible message response."""
         request_id = request_id or new_request_id()
@@ -124,7 +129,12 @@ class MessagesHandler:
             require_non_empty_messages(request_data.messages)
             if not request_data.model.strip():
                 raise InvalidRequestError("Messages model must not be empty.")
-            routed = self._model_router.resolve_messages_request(request_data)
+            if resolved is not None:
+                routed = self._model_router.resolve_messages_request_with(
+                    request_data, resolved
+                )
+            else:
+                routed = self._model_router.resolve_messages_request(request_data)
             routed = self._apply_message_routing_policies(routed)
             record_request_route(
                 routed.resolved.primary.provider_id,

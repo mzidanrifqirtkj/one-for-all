@@ -88,12 +88,19 @@ class LlmClassifier:
     max_chars: int = DEFAULT_MAX_CHARS
     timeout: float = DEFAULT_TIMEOUT
     cache_size: int = DEFAULT_CACHE_SIZE
+    # Shared across instances when the caller keeps one, so a per-request
+    # classifier still gets cache hits.
+    cache: OrderedDict[str, Tier] | None = None
     last_latency_ms: int = field(default=0, init=False)
     _cache: OrderedDict[str, Tier] = field(
         default_factory=OrderedDict, init=False, repr=False
     )
 
-    def _blocked(self, prompt: str) -> bool:
+    def __post_init__(self) -> None:
+        if self.cache is not None:
+            self._cache = self.cache
+
+    def _blocked(self, text: str, prompt: str) -> bool:
         """Only ``no_train`` models may see prompts that look sensitive."""
         policy = self.policy
         if policy is None:
@@ -101,7 +108,7 @@ class LlmClassifier:
         allowed = self.model in policy.no_train
         if policy.sensitive_mode and not allowed:
             return True
-        return bool(detect_secrets((prompt,))) and not allowed
+        return bool(detect_secrets((text, prompt))) and not allowed
 
     async def classify(self, text: str) -> Tier | None:
         """``None`` means "keep the heuristic result"."""
@@ -109,7 +116,9 @@ class LlmClassifier:
         prompt = normalize_prompt(text, self.max_chars)
         if not prompt:
             return None
-        if self._blocked(prompt):
+        # Check secrets on the original text: normalize_prompt lowercases, and
+        # the env_secret pattern matches UPPER_CASE variable names.
+        if self._blocked(text, prompt):
             logger.info("AUTO llm classifier skipped reason=privacy")
             return None
         key = cache_key(prompt)

@@ -13,6 +13,7 @@ from free_claude_code.autorouter.report import (
     ModelSummary,
     aggregate,
     aggregate_models,
+    configured_prices,
     cost_breakdown,
     parse_prices,
     parse_since,
@@ -73,8 +74,8 @@ def _payload(
     skipped: int,
     model_prices: dict[str, float],
 ) -> dict[str, object]:
-    tier_prices = parse_prices(settings.auto_routing_prices)
-    summary = aggregate(rows, tier_prices)
+    tier_prices = configured_prices(settings.auto_routing_prices)
+    summary = aggregate(rows, parse_prices(settings.auto_routing_prices))
     models = aggregate_models(rows, tier_prices, model_prices)
     cost = cost_breakdown(models, tier_prices)
     return {
@@ -100,6 +101,8 @@ def _payload(
             # False when neither a model price nor a non-zero tier price exists,
             # so the UI can show "not set" instead of a misleading $0.0000.
             "prices_configured": bool(model_prices) or any(tier_prices.values()),
+            # False when HEAVY has no price, so "saved vs HEAVY" is unavailable.
+            "baseline_configured": cost.baseline_configured,
         },
         "models": [
             {

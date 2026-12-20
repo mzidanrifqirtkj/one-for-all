@@ -19,17 +19,28 @@ class RequestNeeds:
     input_tokens: int
 
 
+def _scan_images(value: object) -> bool:
+    """Images can sit at top level or inside a tool_result's content list."""
+    if isinstance(value, dict):
+        if value.get("type") == "image":
+            return True
+        return any(_scan_images(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_scan_images(item) for item in value)
+    return False
+
+
 def request_needs(raw: Mapping[str, Any]) -> RequestNeeds:
     has_images = False
     chars = 0
     messages = raw.get("messages")
     for message in messages if isinstance(messages, list) else []:
         content = message.get("content") if isinstance(message, dict) else None
+        if _scan_images(content):
+            has_images = True
         blocks = content if isinstance(content, list) else [content]
         for block in blocks:
-            if isinstance(block, dict) and block.get("type") == "image":
-                has_images = True
-            elif isinstance(block, str):
+            if isinstance(block, str):
                 chars += len(block)
             elif block is not None:
                 chars += len(json.dumps(block, default=str))

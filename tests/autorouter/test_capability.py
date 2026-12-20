@@ -45,6 +45,28 @@ def test_request_needs_detects_images_and_size() -> None:
     assert needs.input_tokens >= 100
 
 
+def test_request_needs_detects_images_inside_tool_results() -> None:
+    raw: dict[str, object] = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "t1",
+                        "content": [
+                            {"type": "image", "source": {"type": "base64"}},
+                            {"type": "text", "text": "screenshot"},
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    needs = request_needs(raw)
+    assert needs.has_images is True
+
+
 def test_text_only_model_rejected_for_images() -> None:
     accepts = make_accepts(RequestNeeds(has_images=True, input_tokens=10), _lookup)
     assert accepts("p/text") is False

@@ -65,6 +65,34 @@ def test_render_by_model_lines() -> None:
     assert "$0.1000" in text
 
 
+def test_missing_tier_price_is_unpriced_not_free() -> None:
+    from free_claude_code.autorouter.report import configured_prices
+
+    prices = configured_prices('{"standard": 1}')
+    assert prices["standard"] == 1.0
+    assert prices["light"] is None
+    assert prices["heavy"] is None
+
+    rows = [_row("open_router/unknown", "light", 1_000_000)]
+    (only,) = aggregate_models(rows, prices, {})
+    assert only.usd_per_1m_input is None
+    assert only.price_source == "unpriced"
+    cost = cost_breakdown([only], prices)
+    assert cost.unpriced == 1
+    assert cost.priced_by_tier == 0
+    assert cost.estimated_usd == 0.0
+
+
+def test_unset_heavy_price_marks_baseline_unconfigured() -> None:
+    from free_claude_code.autorouter.report import configured_prices
+
+    prices = configured_prices('{"light": 0, "standard": 1}')
+    rows = [_row("open_router/mid", "standard", 1_000_000)]
+    cost = cost_breakdown(aggregate_models(rows, prices, {}), prices)
+    assert cost.baseline_configured is False
+    assert cost.saved_usd == 0.0
+
+
 def test_cost_breakdown_counts_price_sources() -> None:
     rows = [
         _row("open_router/cheap", "light", 1_000_000),

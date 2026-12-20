@@ -47,6 +47,21 @@ def parse_prices(raw: str | None) -> dict[str, float]:
     return prices
 
 
+def configured_prices(raw: str | None) -> dict[str, float | None]:
+    """Like ``parse_prices`` but an unset tier stays ``None``.
+
+    Lets a model with no catalog price count as unpriced instead of free.
+    """
+    prices: dict[str, float | None] = dict.fromkeys(_TIERS)
+    if not raw:
+        return prices
+    for tier, value in _parse_object(raw).items():
+        if tier not in prices:
+            raise ValueError(f"unknown tier in AUTO_ROUTING_PRICES: {tier!r}")
+        prices[tier] = float(str(value))
+    return prices
+
+
 def read_records(path: Path, since: datetime) -> list[dict[str, object]]:
     """Read a bounded window. Kept as the CLI's entry point.
 
@@ -225,6 +240,7 @@ class CostBreakdown:
     priced_by_model: int
     priced_by_tier: int
     unpriced: int
+    baseline_configured: bool = True
 
 
 @dataclass(slots=True)
@@ -239,7 +255,7 @@ class _ModelAcc:
 
 def aggregate_models(
     rows: Sequence[Mapping[str, object]],
-    tier_prices: dict[str, float],
+    tier_prices: Mapping[str, float | None],
     model_prices: Mapping[str, float],
 ) -> list[ModelSummary]:
     """Group rows by model, newest data only; sorted by request count."""
@@ -265,13 +281,18 @@ def aggregate_models(
             usd, source = model_prices[model], "model"
             estimated = acc.tokens * usd / 1_000_000
         else:
-            usd, source = tier_prices[acc.first_tier], "tier"
-            # A model can serve several tiers. Price each tier's tokens at that
-            # tier, or a light-to-heavy escalation is billed as light.
-            estimated = sum(
-                tokens * tier_prices.get(tier, 0.0) / 1_000_000
-                for tier, tokens in acc.tokens_by_tier.items()
-            )
+            # Every tier the model served must have a configured price; a tier
+            # left unset means the model is unpriced, not free.
+            tiers_used = acc.tokens_by_tier
+            if any(tier_prices.get(tier) is None for tier in tiers_used):
+                usd, source, estimated = None, "unpriced", 0.0
+            else:
+                usd = tier_prices[acc.first_tier]
+                source = "tier"
+                estimated = sum(
+                    tokens * (tier_prices.get(tier) or 0.0) / 1_000_000
+                    for tier, tokens in tiers_used.items()
+                )
         summaries.append(
             ModelSummary(
                 model=model,
@@ -289,7 +310,7 @@ def aggregate_models(
 
 
 def cost_breakdown(
-    summaries: Sequence[ModelSummary], tier_prices: dict[str, float]
+    summaries: Sequence[ModelSummary], tier_prices: Mapping[str, float | None]
 ) -> CostBreakdown:
     priced_by_model = priced_by_tier = 0
     estimated = 0.0
@@ -303,15 +324,18 @@ def cost_breakdown(
             priced_by_model += summary.requests
         else:
             priced_by_tier += summary.requests
-    baseline = tokens_total * tier_prices["heavy"] / 1_000_000
+    heavy = tier_prices.get("heavy")
+    baseline_configured = heavy is not None
+    baseline = (tokens_total * heavy / 1_000_000) if heavy is not None else 0.0
     unpriced = sum(s.requests for s in summaries) - (priced_by_model + priced_by_tier)
     return CostBreakdown(
         estimated_usd=estimated,
         baseline_heavy_usd=baseline,
-        saved_usd=baseline - estimated,
+        saved_usd=(baseline - estimated) if baseline_configured else 0.0,
         priced_by_model=priced_by_model,
         priced_by_tier=priced_by_tier,
         unpriced=unpriced,
+        baseline_configured=baseline_configured,
     )
 
 

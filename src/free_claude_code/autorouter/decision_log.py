@@ -92,6 +92,7 @@ def record_auto_decision(
     latency_ms: int,
     escalation: str | None = None,
     classifier_ms: int = 0,
+    served_model: str | None = None,
 ) -> None:
     """Persist one decision. Logging failures never fail the request."""
     session = (
@@ -107,7 +108,9 @@ def record_auto_decision(
         proposed=decision.proposed.value,
         locked=decision.locked.value,
         served=decision.served.value,
-        model=decision.model,
+        # Name the model that actually served the request, when the executor
+        # fell back from the initially selected one.
+        model=served_model or decision.model,
         confidence=decision.confidence,
         reasons=decision.reasons,
         secondary=decision.secondary,

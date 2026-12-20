@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Annotated, Any, cast
 
@@ -25,13 +26,14 @@ from free_claude_code.autorouter.auto import (
     route_auto_async,
 )
 from free_claude_code.autorouter.capability import make_accepts, request_needs
+from free_claude_code.autorouter.classify import Tier
 from free_claude_code.autorouter.decision_log import record_auto_decision
 from free_claude_code.autorouter.discovery import (
     parse_model_scores,
     tier_models_from_infos,
 )
 from free_claude_code.autorouter.llm import LlmClassifier, chat_completion_text
-from free_claude_code.autorouter.privacy import PrivacyPolicy
+from free_claude_code.autorouter.privacy import PrivacyPolicy, apply_privacy
 from free_claude_code.autorouter.tiers import TierModels, parse_tier_models
 from free_claude_code.config.model_refs import parse_provider_type
 from free_claude_code.config.settings import Settings
@@ -50,6 +52,7 @@ from free_claude_code.core.chat_completions.request import ChatRequest
 from free_claude_code.core.gemini import GeminiRequest
 from free_claude_code.core.json_types import JsonObject, JsonValue
 from free_claude_code.core.openai_responses import OpenAIResponsesRequest
+from free_claude_code.core.request_outcomes import current_request_outcome
 from free_claude_code.core.trace import trace_event
 
 from .dependencies import (
@@ -218,6 +221,14 @@ def _auto_privacy(settings: Settings) -> PrivacyPolicy:
     )
 
 
+_CLASSIFIER_CACHES: dict[str, OrderedDict[str, Tier]] = {}
+
+
+def _classifier_cache(ref: str) -> OrderedDict[str, Tier]:
+    """One cache per classifier model, reused across requests."""
+    return _CLASSIFIER_CACHES.setdefault(ref, OrderedDict())
+
+
 def _auto_classifier(lease: RequestRuntimeLease) -> LlmClassifier | None:
     """Second opinion via the existing provider layer, or None when disabled."""
     settings = lease.settings
@@ -225,9 +236,14 @@ def _auto_classifier(lease: RequestRuntimeLease) -> LlmClassifier | None:
     if not settings.auto_llm_classifier_enabled or not ref:
         return None
 
+    # The classifier must not inherit global MODEL_FALLBACKS: those models may
+    # be outside AUTO_NO_TRAIN_MODELS and would receive the already-approved
+    # prompt on a primary failure.
+    classifier_settings = settings.model_copy(update={"model_fallbacks": None})
+
     async def ask(system: str, prompt: str) -> str:
         handler = ChatHandler(
-            settings,
+            classifier_settings,
             _provider_resolver(lease),
             generation_id=lease.generation_id,
             model_info_lookup=lease.model_info,
@@ -251,6 +267,7 @@ def _auto_classifier(lease: RequestRuntimeLease) -> LlmClassifier | None:
         max_chars=settings.auto_llm_classifier_max_chars,
         timeout=settings.auto_llm_classifier_timeout_ms / 1000,
         cache_size=settings.auto_llm_classifier_cache_size,
+        cache=_classifier_cache(ref),
     )
 
 
@@ -314,6 +331,25 @@ async def _create_messages_response(
         resolved = (
             router.resolve(model) if isinstance(model, str) and model.strip() else None
         )
+        if resolved is not None and auto_decision is not None:
+            # Fallbacks must stay inside the privacy-approved set and include
+            # the rest of the tier's candidates; global MODEL_FALLBACKS can
+            # name models outside AUTO_NO_TRAIN_MODELS.
+            privacy_policy = _auto_privacy(lease.settings)
+            # Include the (already approved) primary so apply_privacy never
+            # raises on a sensitive request whose fallbacks are all unapproved.
+            approved = apply_privacy(
+                tuple(
+                    (auto_decision.served, ref)
+                    for ref in (auto_decision.model, *auto_decision.fallbacks)
+                ),
+                raw,
+                privacy_policy,
+            )[0]
+            resolved = router.with_fallbacks(
+                resolved,
+                tuple(ref for _, ref in approved if ref != auto_decision.model),
+            )
         native = resolved is not None and supports_native_messages(
             resolved.primary.provider_id
         )
@@ -354,7 +390,9 @@ async def _create_messages_response(
             )
         else:
             assert isinstance(request_data, MessagesRequest)
-            response = await handler.create(request_data, request_id=request_id)
+            response = await handler.create(
+                request_data, request_id=request_id, resolved=resolved
+            )
         if auto_session is not None and _is_provider_failure(response):
             TIER_LOCK.escalate(auto_session, auto_turn, "provider_failure")
             auto_escalation = "provider_failure"
@@ -362,12 +400,19 @@ async def _create_messages_response(
             TIER_LOCK.escalate(auto_session, auto_turn, "context_window_exceeded")
             auto_escalation = "context_window_exceeded"
         if auto_decision is not None:
+            outcome = current_request_outcome.get()
+            served_model = (
+                f"{outcome.provider_id}/{outcome.model}"
+                if outcome is not None and outcome.provider_id and outcome.model
+                else None
+            )
             record_auto_decision(
                 auto_decision,
                 raw,
                 latency_ms=int((time.monotonic() - auto_started) * 1000),
                 escalation=auto_escalation,
                 classifier_ms=auto_decision.classifier_ms,
+                served_model=served_model,
             )
     except ApplicationError as exc:
         if lease is not None:

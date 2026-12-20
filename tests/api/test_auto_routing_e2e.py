@@ -3,9 +3,11 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from free_claude_code.application.model_metadata import ProviderModelInfo
@@ -31,6 +33,7 @@ from tests.api.model_fallback_support import (
 from tests.api.support import provider_manager_for_app
 
 LIGHT_REF = "nvidia_nim/light-model"
+BACKUP_REF = "groq/backup-model"
 HEAVY_REF = "groq/heavy-model"
 STANDARD_REF = "open_router/standard-model"
 CLASSIFIER_REF = "open_router/classifier-model"
@@ -437,3 +440,76 @@ def test_classifier_second_opinion_locks_the_locked_tier_to_heavy() -> None:
     assert len(classifier.chat_models) == 1
     assert heavy.stream_models == ["heavy-model"]
     assert light.stream_models == []
+
+
+def test_auto_tier_fallback_is_tried_when_primary_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A configured tier list's second model must serve when the first fails."""
+    from tests.api.model_fallback_support import execution_failure
+
+    log = tmp_path / "decisions.jsonl"
+    monkeypatch.setattr(
+        "free_claude_code.autorouter.decision_log.log_path", lambda: log
+    )
+    failing = ControlledFallbackProvider(failure=execution_failure("primary down"))
+    backup = ControlledFallbackProvider(text="ok")
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        auto_light_models=f"{LIGHT_REF},{BACKUP_REF}",
+        auto_standard_models=LIGHT_REF,
+        auto_heavy_models=HEAVY_REF,
+    )
+    with fallback_client(
+        failing,
+        backup,
+        settings=settings,
+    ) as client:
+        payload = _payload("e2e-tierfallback", [_user("ganti nama variabel")])
+        payload.pop("tools")
+        response = client.post("/v1/messages", json=payload)
+
+    assert response.status_code == 200, response.text
+    assert failing.stream_models == ["light-model"]
+    assert backup.stream_models == ["backup-model"]
+    row = json.loads(log.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert row["model"] == BACKUP_REF
+
+
+def test_privacy_filters_tier_fallbacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A tier fallback outside AUTO_NO_TRAIN_MODELS must not get a secret."""
+    from tests.api.model_fallback_support import execution_failure
+
+    log = tmp_path / "decisions.jsonl"
+    monkeypatch.setattr(
+        "free_claude_code.autorouter.decision_log.log_path", lambda: log
+    )
+    trusted = ControlledFallbackProvider(failure=execution_failure("down"))
+    untrusted = ControlledFallbackProvider(text="ok")
+    settings = Settings(
+        model="nvidia_nim/primary-model",
+        auto_routing_enabled=True,
+        auto_light_models=f"{LIGHT_REF},{BACKUP_REF}",
+        auto_standard_models=LIGHT_REF,
+        auto_heavy_models=HEAVY_REF,
+        auto_no_train_models=LIGHT_REF,
+    )
+    with fallback_client(
+        trusted,
+        untrusted,
+        settings=settings,
+    ) as client:
+        payload = _payload(
+            "e2e-privacy-fallback",
+            [_user("use OPENROUTER_API_KEY=sk-or-v1-0123456789abcdef0123456789")],
+        )
+        payload.pop("tools")
+        response = client.post("/v1/messages", json=payload)
+
+    # The only no_train model failed, so the unapproved fallback must not be tried.
+    assert untrusted.stream_models == []
+    assert untrusted.requests == []
+    assert response.status_code != 200

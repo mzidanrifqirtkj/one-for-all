@@ -103,6 +103,25 @@ async def test_cache_hit_skips_the_provider_call() -> None:
 
 
 @pytest.mark.asyncio
+async def test_shared_cache_survives_across_classifier_instances() -> None:
+    from collections import OrderedDict
+
+    calls = 0
+
+    async def ask(system: str, prompt: str) -> str:
+        nonlocal calls
+        calls += 1
+        return '{"tier": "standard"}'
+
+    shared: OrderedDict[str, Tier] = OrderedDict()
+    first = LlmClassifier(ask=ask, model="provider/classifier", cache=shared)
+    second = LlmClassifier(ask=ask, model="provider/classifier", cache=shared)
+    assert await first.classify("format this file") is Tier.STANDARD
+    assert await second.classify("format this file") is Tier.STANDARD
+    assert calls == 1
+
+
+@pytest.mark.asyncio
 async def test_cache_is_bounded() -> None:
     async def ask(system: str, prompt: str) -> str:
         return '{"tier": "light"}'
@@ -111,6 +130,30 @@ async def test_cache_is_bounded() -> None:
     for text in ("a", "b", "c"):
         assert await classifier.classify(text) is Tier.LIGHT
     assert len(classifier._cache) == 2
+
+
+@pytest.mark.asyncio
+async def test_uppercase_env_secret_blocks_before_normalization() -> None:
+    """The env_secret regex is case-sensitive; lowercasing first lets it through."""
+    calls = 0
+
+    async def ask(system: str, prompt: str) -> str:
+        nonlocal calls
+        calls += 1
+        return '{"tier": "heavy"}'
+
+    policy = PrivacyPolicy(
+        no_train=frozenset({"provider/trusted"}),
+        sensitive_mode=False,
+        block_on_secret=True,
+    )
+    classifier = LlmClassifier(
+        ask=ask, model="provider/free", policy=policy, timeout=1.0
+    )
+    assert (
+        await classifier.classify("use DATABASE_PASSWORD=supersecret123 here") is None
+    )
+    assert calls == 0
 
 
 @pytest.mark.asyncio
