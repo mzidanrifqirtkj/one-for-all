@@ -51,6 +51,35 @@ def test_bare_string_prompt_counts_as_human_text() -> None:
     assert human_text({"role": "user", "content": "dan 3+3?"}) == "dan 3+3?"
 
 
+def test_turn_key_differs_for_repeated_prompt_in_new_turn() -> None:
+    from free_claude_code.autorouter.turn import turn_key
+
+    first = [
+        {"role": "user", "content": "fix the bug"},
+        {"role": "assistant", "content": "done"},
+    ]
+    second = [*first, {"role": "user", "content": "fix the bug"}]
+    assert turn_key(first) != turn_key(second)
+
+
+def test_turn_key_stays_stable_across_tool_continuation() -> None:
+    from free_claude_code.autorouter.turn import turn_key
+
+    start = [{"role": "user", "content": "fix the bug"}]
+    continuation = [
+        *start,
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}],
+        },
+    ]
+    assert turn_key(start) == turn_key(continuation)
+
+
 def test_current_turn_skips_trailing_tool_results() -> None:
     messages = [
         {"role": "user", "content": "refactor the parser"},

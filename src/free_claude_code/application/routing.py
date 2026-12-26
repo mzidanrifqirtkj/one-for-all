@@ -1,5 +1,6 @@
 """Model routing for Claude-compatible requests."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from loguru import logger
@@ -322,11 +323,25 @@ class ModelRouter:
             request, replace(resolved, fallbacks=eligible)
         )
 
+    def with_fallbacks(
+        self, resolved: ResolvedModelRoute, refs: Sequence[str]
+    ) -> ResolvedModelRoute:
+        """Replace a route's fallbacks with explicit provider/model refs."""
+        candidates = tuple(
+            ProviderModelCandidate(self._target_from_ref(ref)) for ref in refs
+        )
+        return replace(resolved, fallbacks=candidates)
+
     def resolve_messages_request(
         self, request: MessagesRequest
     ) -> RoutedMessagesRequest:
         """Return an internal routed request context."""
-        resolved = self.resolve(request.model)
+        return self.resolve_messages_request_with(request, self.resolve(request.model))
+
+    def resolve_messages_request_with(
+        self, request: MessagesRequest, resolved: ResolvedModelRoute
+    ) -> RoutedMessagesRequest:
+        """Like ``resolve_messages_request`` with an already-resolved route."""
         routed = request.model_copy(deep=True)
         routed.model = resolved.primary.provider_model
         return RoutedMessagesRequest(

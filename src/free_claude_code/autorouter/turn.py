@@ -95,9 +95,21 @@ def session_key(metadata: Mapping[str, object] | None) -> str | None:
 
 
 def turn_key(messages: Sequence[object]) -> str:
-    """Identify the current turn by hashing the human text that started it."""
-    text = current_turn_text(messages) or ""
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    """Identify the current turn by its position and its opening human text.
+
+    The index of the latest human message is stable across tool continuations
+    (new messages are appended after it) but differs when the same prompt is
+    repeated in a later turn, so a stale lock is not reused.
+    """
+    text = ""
+    index = -1
+    for position, message in enumerate(messages):
+        if isinstance(message, Mapping):
+            found = human_text(message)
+            if found is not None:
+                text = found
+                index = position
+    return hashlib.sha256(f"{index}:{text}".encode()).hexdigest()[:16]
 
 
 class TierLock:

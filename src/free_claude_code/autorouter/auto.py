@@ -41,6 +41,8 @@ class AutoDecision:
     secondary: bool
     escalations: tuple[str, ...] = ()
     classifier_ms: int = 0
+    # Other eligible models in the chosen tier/candidates, in fallback order.
+    fallbacks: tuple[str, ...] = ()
 
 
 def is_auto_model(model: object) -> bool:
@@ -138,6 +140,24 @@ async def route_auto_async(
     )
 
 
+def _fallback_refs(
+    candidates: tuple[tuple[Tier, str], ...],
+    chosen: str,
+    served: Tier,
+    accepts: Callable[[str], bool] | None,
+) -> tuple[str, ...]:
+    """Remaining models in the same tier, in configured order.
+
+    Cross-tier candidates stay out: a failure escalates the next request
+    rather than retrying this one at a stronger model.
+    """
+    return tuple(
+        item
+        for tier, item in candidates
+        if tier is served and item != chosen and (accepts is None or accepts(item))
+    )
+
+
 def _title_decision(
     raw: Mapping[str, Any],
     models: TierModels,
@@ -161,6 +181,7 @@ def _title_decision(
         confidence=1.0,
         reasons=("title_request", *privacy_reasons),
         secondary=ref != candidates[0][1],
+        fallbacks=_fallback_refs(candidates, ref, served, accepts),
     )
 
 
@@ -215,6 +236,7 @@ def _resolve(
         secondary=ref != candidates[0][1],
         escalations=escalations,
         classifier_ms=classifier_ms,
+        fallbacks=_fallback_refs(candidates, ref, served, accepts),
     )
 
 

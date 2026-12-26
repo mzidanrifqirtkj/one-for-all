@@ -15,6 +15,7 @@
   let sortDesc = true;
   let sessionFilter = "";
   let lastSummary = null;
+  let requestGeneration = 0;
 
   function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -94,7 +95,15 @@
             ? `${summary.cost.priced_by_model} by model, ${summary.cost.priced_by_tier} by tier`
             : ""
       ),
-      card("Saved vs HEAVY", costValue(summary.cost, "saved_usd"))
+      card(
+        "Saved vs HEAVY",
+        summary.cost && summary.cost.baseline_configured === false
+          ? "not set"
+          : costValue(summary.cost, "saved_usd"),
+        summary.cost && summary.cost.baseline_configured === false
+          ? "set a HEAVY tier price"
+          : ""
+      )
     );
     return wrap;
   }
@@ -237,6 +246,7 @@
         rememberSince(label);
         offset = null;
         pollsSinceFull = 0;
+        requestGeneration += 1;
         void loadFull();
         schedule();
       });
@@ -247,12 +257,17 @@
 
   function sessionPicker(summary) {
     const sessions = summary.sessions || [];
-    if (!sessions.length) return null;
+    if (!sessions.length && !sessionFilter) return null;
     const select = el("select");
     select.setAttribute("aria-label", "Filter by session");
     select.append(el("option", "All sessions"));
     select.firstElementChild.value = "";
-    for (const id of sessions) {
+    const ids = sessions.includes(sessionFilter)
+      ? sessions
+      : sessionFilter
+        ? [...sessions, sessionFilter]
+        : sessions;
+    for (const id of ids) {
       const option = el("option", id);
       option.value = id;
       select.append(option);
@@ -262,6 +277,7 @@
       sessionFilter = select.value;
       offset = null;
       pollsSinceFull = 0;
+      requestGeneration += 1;
       void loadFull();
       schedule();
     });
@@ -322,14 +338,16 @@
   }
 
   async function loadFull() {
+    const generation = ++requestGeneration;
     try {
       const summary = await fetchSummary(queryParams());
-      if (!active) return;
+      if (!active || generation !== requestGeneration) return;
       offset = summary.window.after;
       pollsSinceFull = 0;
       render(summary);
       setLive();
     } catch (error) {
+      if (generation !== requestGeneration) return;
       offset = null;
       message(`Routing data unavailable: ${error}`, "message-area error");
     }
@@ -337,15 +355,17 @@
 
   async function pollTail() {
     if (!active || offset == null) return;
+    const generation = requestGeneration;
     try {
       const summary = await fetchSummary(
         queryParams({ after: String(offset) })
       );
-      if (!active) return;
+      if (!active || generation !== requestGeneration) return;
       offset = summary.window.after;
       if (!tailList && (summary.tail || []).length) await loadFull();
       else appendTail(summary.tail, lastSummary && lastSummary.display_names);
     } catch (error) {
+      if (generation !== requestGeneration) return;
       offset = null;
       message(`Routing data unavailable: ${error}`, "message-area error");
     }

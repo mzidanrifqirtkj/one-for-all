@@ -101,6 +101,28 @@ def test_prices_not_configured_is_reported(
     assert body["cost"]["prices_configured"] is False
 
 
+def test_unset_heavy_price_marks_baseline_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log = tmp_path / "decisions.jsonl"
+    _seed(log)
+    monkeypatch.setattr(
+        "free_claude_code.api.admin_routing_routes.log_path", lambda: log
+    )
+    client = _local_client(
+        create_test_app(
+            Settings(
+                model="open_router/cheap",
+                auto_routing_enabled=True,
+                auto_routing_prices='{"light":0,"standard":1}',
+            )
+        )
+    )
+    body = client.get("/admin/api/routing?since=24h").json()
+    assert body["cost"]["baseline_configured"] is False
+    assert body["cost"]["saved_usd"] == 0.0
+
+
 def test_configured_tier_price_marks_prices_configured(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -120,6 +142,7 @@ def test_configured_tier_price_marks_prices_configured(
     )
     body = client.get("/admin/api/routing?since=24h").json()
     assert body["cost"]["prices_configured"] is True
+    assert body["cost"]["baseline_configured"] is True
     assert body["cost"]["baseline_heavy_usd"] > 0
 
 

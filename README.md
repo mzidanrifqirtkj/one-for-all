@@ -385,9 +385,10 @@ Open **Admin UI → Model Config → Model Routing** and choose an effort beside
 Set the model name to `auto` in your client (for example `ANTHROPIC_MODEL=auto`). FCC then picks a tier per user turn: `LIGHT` for trivial prompts, `STANDARD` by default, and `HEAVY` for hard tasks. The tier is locked for the whole turn and can only escalate within it.
 
 ```dotenv
-AUTO_LIGHT_MODELS=openrouter/<free-small-model>
-AUTO_STANDARD_MODELS=openrouter/<mid-model>,nvidia_nim/<model>
-AUTO_HEAVY_MODELS=openrouter/<strong-model>
+AUTO_ROUTING_ENABLED=true
+AUTO_LIGHT_MODELS=open_router/<free-small-model>
+AUTO_STANDARD_MODELS=open_router/<mid-model>,nvidia_nim/<model>
+AUTO_HEAVY_MODELS=open_router/<strong-model>
 ```
 
 Each variable is a comma-separated, ordered list of `provider/model` refs (first is primary, rest are fallbacks). Empty tiers fall back to the nearest configured tier. Prompt text is never logged.
@@ -399,7 +400,7 @@ Leave all three empty to have FCC derive the tiers from the models it discovers 
 3. Context window size, smallest first, as the last resort.
 
 ```dotenv
-AUTO_MODEL_SCORES='{"openrouter/anthropic/claude-opus":"12","openrouter/meta/llama-3-8b":"1"}'
+AUTO_MODEL_SCORES='{"open_router/anthropic/claude-opus":"12","open_router/meta/llama-3-8b":"1"}'
 AUTO_ROUTING_BY_PRICE=true   # false: ignore price and rank by context window only
 ```
 
@@ -426,7 +427,7 @@ The same data is in the Admin UI at `/admin/routing`.
 Privacy guard (for free models that may train on prompts):
 
 ```dotenv
-AUTO_NO_TRAIN_MODELS=openrouter/<no-train-model>   # models that do not train on data
+AUTO_NO_TRAIN_MODELS=open_router/<no-train-model>   # models that do not train on data
 AUTO_SENSITIVE_MODE=false                          # true: only AUTO_NO_TRAIN_MODELS are eligible
 AUTO_SECRET_ACTION=block                           # block | warn, used when a secret is found
 ```
@@ -435,7 +436,7 @@ Optional second opinion for ambiguous prompts:
 
 ```dotenv
 AUTO_LLM_CLASSIFIER_ENABLED=false                  # opt-in
-AUTO_LLM_CLASSIFIER_MODEL=openrouter/<free-model>  # provider/model used as judge
+AUTO_LLM_CLASSIFIER_MODEL=open_router/<free-model>  # provider/model used as judge
 AUTO_LLM_CLASSIFIER_MAX_CHARS=2000                 # prompt truncation
 AUTO_LLM_CLASSIFIER_TIMEOUT_MS=2000                # hard timeout
 AUTO_LLM_CLASSIFIER_CACHE_SIZE=256                 # LRU entries
